@@ -1,0 +1,30 @@
+services:
+  web:
+    image: ducks-calendar:local
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DJANGO_DATABASE_PATH: /data/db.sqlite3
+    ports:
+      - "127.0.0.1:${CALENDAR_PORT:-8001}:8000"
+    volumes:
+      - calendar-data:/data
+  telegram:
+    image: ducks-calendar:local
+    build: .
+    profiles: [telegram]
+    env_file: .env
+    environment:
+      TELEGRAM_PROXY_URL: ${TELEGRAM_PROXY_URL:-http://telegram-xray:10809}
+    command: ["python", "-m", "ducks.telegram_api"]
+    networks:
+      - default
+      - telegram-proxy
+
+volumes:
+  calendar-data:
+
+networks:
+  telegram-proxy:
+    external: true

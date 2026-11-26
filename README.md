@@ -43,3 +43,61 @@ python manage.py runserver
 Отпуска отображаются на каждой дате диапазона включительно. Дни рождения повторяются ежегодно, а 29 февраля в невисокосном году отображается 28 февраля. Дневные планы видны на своих датах, задачи месяца собраны в отдельном списке.
 
 Участники могут записать состоявшуюся встречу, указав дату, место и других участников. Время отсчитывается по Москве. С 1 декабря при просмотре любого месяца текущего года под календарём показываются общие итоги с начала года по текущий день. Итоги прошлых лет доступны при переходе к любому месяцу соответствующего года. Каждая запись считается одной встречей. Места группируются без учёта регистра и повторных пробелов. Число встреч по людям включает автора записи и отмеченных им участников, каждый человек учитывается один раз на встречу.
+
+## Docker и существующий Xray
+
+На сервере подготовьте `.env` по образцу. Для HTTPS-входа через обратный прокси, например для домена `calendar.example.com`, задайте следующие параметры. Заполните секрет Django и токен существующего бота непосредственно на сервере.
+
+```dotenv
+DJANGO_DEBUG=0
+DJANGO_ALLOWED_HOSTS=calendar.example.com
+DJANGO_CSRF_TRUSTED_ORIGINS=https://calendar.example.com
+DJANGO_BEHIND_HTTPS_PROXY=1
+```
+
+```bash
+docker compose up -d --build web
+docker compose exec web python manage.py createsuperuser
+```
+
+Compose публикует Django только на `127.0.0.1:8001`. Если занят и этот порт, задайте `CALENDAR_PORT` в `.env`. Контейнер применяет миграции при запуске, обслуживает статику Django Admin и Mini App. SQLite хранится в томе `calendar-data`.
+
+Направьте отдельный HTTPS-виртуальный хост на `127.0.0.1:8001`. Например, внутри существующего HTTPS-блока Nginx для домена календаря:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8001;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Домен должен указывать на сервер. Telegram открывает публичный URL с доверенным TLS-сертификатом, например `https://calendar.example.com/`. После проверки HTTPS отправьте `/setmenubutton` в @BotFather, выберите существующего бота, введите этот URL и текст «Календарь». Затем нажмите кнопку в личном чате с ботом. [Требование HTTPS для Web App](https://core.telegram.org/bots/api#webappinfo) · [Кнопка меню Mini App](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button)
+
+### Проверка Bot API через общий прокси
+
+Один раз создайте сеть на сервере (`docker network create telegram-proxy`). В существующем `health-chack-bot/compose.xray.yaml` добавьте следующие параметры в соответствующие секции, сохранив прочие настройки:
+
+```yaml
+services:
+  xray:
+    networks:
+      default: {}
+      telegram-proxy:
+        aliases:
+          - telegram-xray
+
+networks:
+  telegram-proxy:
+    external: true
+```
+
+Перепримените сервис `xray` через ту же команду Compose и тот же набор файлов, которыми запускается первый проект. Убедитесь, что HTTP-вход Xray доступен другим контейнерам на порту 10809. Сеть `default` сохраняет адрес `http://xray:10809` для первого бота.
+
+Из каталога календаря выполните:
+
+```bash
+docker compose run --rm --no-deps telegram
+```
+
+Одноразовый контейнер `telegram` использует `TELEGRAM_PROXY_URL` (по умолчанию `http://telegram-xray:10809`) и выполняет HTTPS-запрос `getMe` через HTTP CONNECT. При успехе выводится `@username` бота. Django проверяет подпись `initData` локально и работает без сети `telegram-proxy`. Polling этому Mini App не требуется.

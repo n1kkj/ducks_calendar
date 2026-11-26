@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!requirements.txt
+!manage.py
+!ducks/
+!ducks/**
+!calendar_app/
+!calendar_app/**
+**/__pycache__/
