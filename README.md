@@ -101,3 +101,55 @@ docker compose run --rm --no-deps telegram
 ```
 
 Одноразовый контейнер `telegram` использует `TELEGRAM_PROXY_URL` (по умолчанию `http://telegram-xray:10809`) и выполняет HTTPS-запрос `getMe` через HTTP CONNECT. При успехе выводится `@username` бота. Django проверяет подпись `initData` локально и работает без сети `telegram-proxy`. Polling этому Mini App не требуется.
+
+## HTTPS на 91.107.127.150 без домена
+
+Понадобятся Nginx на сервере, Certbot 5.4+ с автоматически запускаемым продлением и доступные извне порты 80 и 443. Let’s Encrypt выдаёт сертификат для IP на 160 часов, поэтому установите автопродление при первом запуске. [Инструкция Let’s Encrypt](https://letsencrypt.org/2026/03/11/shorter-certs-certbot.html)
+
+1. Из каталога проекта подготовьте каталог проверки и установите конфигурацию ACME:
+
+   ```bash
+   sudo install -d -m 0755 /var/www/ducks-calendar-acme/.well-known/acme-challenge
+   sudo install -m 0644 deploy/ip-https/acme-challenge.conf /etc/nginx/ducks-calendar-acme.conf
+   ```
+
+   В HTTP-блоке Nginx, который уже отвечает на `http://91.107.127.150/`, добавьте строку `include /etc/nginx/ducks-calendar-acme.conf;` внутри `server`. Сохраните существующие маршруты сайта. Если перенаправление HTTP задано через `return` на уровне `server`, перенесите его в `location /`, чтобы ACME-путь был доступен напрямую. Затем выполните `sudo nginx -t && sudo systemctl reload nginx`.
+
+2. Выпустите доверенный сертификат с отдельным именем:
+
+   ```bash
+   sudo certbot certonly --cert-name ducks-calendar-ip \
+     --required-profile shortlived --webroot \
+     --webroot-path /var/www/ducks-calendar-acme --ip-address 91.107.127.150
+   ```
+
+3. Укажите в серверном `.env` значения ниже. Заполните `DJANGO_SECRET_KEY` и `TELEGRAM_BOT_TOKEN` перед запуском, как описано выше.
+
+   ```dotenv
+   DJANGO_DEBUG=0
+   DJANGO_ALLOWED_HOSTS=91.107.127.150
+   DJANGO_CSRF_TRUSTED_ORIGINS=https://91.107.127.150
+   DJANGO_BEHIND_HTTPS_PROXY=1
+   ```
+
+   Команда установки ниже предполагает, что каталог `/etc/nginx/conf.d/` подключён в Nginx и на порту 443 ещё нет блока для этого IP. При уже существующем блоке внесите настройки сертификата в него. Если другой сайт уже занимает URL `https://91.107.127.150/`, для календаря потребуется другой URL.
+
+   ```bash
+   docker compose up -d --build web
+   sudo install -m 0644 deploy/ip-https/calendar-https.conf /etc/nginx/conf.d/ducks-calendar-https.conf
+   sudo nginx -t && sudo systemctl reload nginx
+   curl --fail --silent --show-error https://91.107.127.150/ -o /dev/null
+   ```
+
+4. Установите обработчик продления. Он проверяет конфигурацию Nginx и выполняет reload при обновлении сертификата календаря. Включите штатный таймер Certbot для вашего способа установки и проверьте, что он запланирован. У пакета обычно используется `certbot.timer`, у snap — `snap.certbot.renew.timer`.
+
+   ```bash
+   sudo install -D -m 0755 deploy/ip-https/reload-nginx \
+     /etc/letsencrypt/renewal-hooks/deploy/ducks-calendar-nginx
+   systemctl list-timers --all '*certbot*'
+   sudo certbot renew --cert-name ducks-calendar-ip --dry-run --run-deploy-hooks
+   ```
+
+   Если пакетный `certbot.timer` установлен, но выключен, активируйте его командой `sudo systemctl enable --now certbot.timer`. [Продление и обработчики Certbot](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates)
+
+5. После проверки HTTPS укажите `https://91.107.127.150/` в `@BotFather` через `/setmenubutton` и проверьте открытие из личного чата с ботом.
