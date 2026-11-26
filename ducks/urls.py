@@ -1,0 +1,12 @@
+from django.contrib import admin
+from django.urls import path
+
+from calendar_app import views
+
+urlpatterns = [
+    path("", views.app, name="mini-app"),
+    path("admin/", admin.site.urls),
+    path("api/calendar/", views.calendar_month, name="calendar-month"),
+    path("api/meetings/", views.create_meeting, name="create-meeting"),
+    path("api/review/", views.year_review, name="year-review"),
+]

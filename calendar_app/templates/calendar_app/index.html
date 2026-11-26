@@ -1,0 +1,72 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Утки · Календарь друзей</title>
+  <link rel="stylesheet" href="{% static 'calendar_app/app.css' %}">
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="{% static 'calendar_app/app.js' %}"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span aria-hidden="true">🦆</span> Утки</div>
+    <span id="member"></span>
+  </header>
+  <main>
+    <h1>Календарь друзей</h1>
+    <p id="status" role="status">Открываем календарь…</p>
+    <div id="app" hidden>
+      <div class="layout">
+        <section class="card" aria-label="Календарь на месяц">
+          <div class="month-header">
+            <button id="prev" class="arrow" aria-label="Предыдущий месяц">‹</button>
+            <h2 id="month"></h2>
+            <button id="next" class="arrow" aria-label="Следующий месяц">›</button>
+          </div>
+          <div class="weekdays" aria-hidden="true">
+            <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
+          </div>
+          <div id="days" class="days"></div>
+          <ul class="legend" aria-label="Обозначения">
+            <li class="holiday">Праздники и переносы</li><li class="vacation">Отпуска</li>
+            <li class="plan">Планы</li><li class="birthday">Дни рождения</li>
+            <li class="meeting">Встречи</li>
+          </ul>
+          <p id="production" class="muted"></p>
+        </section>
+        <section class="card" aria-labelledby="selected-date">
+          <h2 id="selected-date"></h2>
+          <ul id="agenda" class="items"></ul>
+        </section>
+        <section class="card" aria-labelledby="tasks-heading">
+          <h2 id="tasks-heading">Задачи на месяц</h2>
+          <ul id="tasks" class="items"></ul>
+        </section>
+        <section class="card" aria-labelledby="meeting-heading">
+          <h2 id="meeting-heading">Отметить встречу</h2>
+          <form id="meeting-form">
+            <label>Когда<input name="date" type="date" required></label>
+            <label>Где<input name="place" maxlength="160" placeholder="Например, парк Горького" required></label>
+            <fieldset>
+              <legend>С кем</legend>
+              <div id="people" class="people"></div>
+            </fieldset>
+            <button id="save" class="primary">Сохранить встречу</button>
+            <p id="meeting-status" role="status"></p>
+          </form>
+        </section>
+      </div>
+      <section id="review" class="card review" aria-labelledby="review-heading" hidden>
+        <h2 id="review-heading"></h2>
+        <p id="total"></p>
+        <div class="review-columns">
+          <div><h3>Места</h3><ul id="places" class="items"></ul></div>
+          <div><h3>Люди</h3><ul id="review-people" class="items"></ul></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
