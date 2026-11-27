@@ -126,6 +126,28 @@ class MeetingForm(forms.ModelForm):
         return " ".join(self.cleaned_data["place"].split())
 
 
+class DayPlanForm(forms.ModelForm):
+    class Meta:
+        model = DayPlan
+        fields = ("date", "title", "details")
+
+
+@csrf_exempt
+@require_POST
+@member_required
+def create_plan(request: HttpRequest, member: Member) -> JsonResponse:
+    form = DayPlanForm(request.POST)
+    if not form.is_valid():
+        return JsonResponse(
+            {"error": "Проверьте данные задачи.", "fields": form.errors.get_json_data()},
+            status=400,
+        )
+    plan = form.save()
+    return JsonResponse({
+        "date": plan.date, "title": plan.title, "details": plan.details,
+    }, status=201)
+
+
 # Авторизация API использует подписанный заголовок, независимый от cookies.
 @csrf_exempt
 @require_POST

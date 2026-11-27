@@ -7,6 +7,7 @@ urlpatterns = [
     path("", views.app, name="mini-app"),
     path("admin/", admin.site.urls),
     path("api/calendar/", views.calendar_month, name="calendar-month"),
+    path("api/plans/", views.create_plan, name="create-plan"),
     path("api/meetings/", views.create_meeting, name="create-meeting"),
     path("api/review/", views.year_review, name="year-review"),
 ]

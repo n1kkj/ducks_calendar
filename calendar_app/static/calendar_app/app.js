@@ -2,9 +2,11 @@
 
 const telegram = window.Telegram?.WebApp;
 const element = id => document.getElementById(id);
-const form = element("meeting-form");
+const dayDialog = element("day-dialog");
+const planForm = element("plan-form");
+const meetingForm = element("meeting-form");
+const dayStatus = element("day-status");
 const calendarStatus = element("status");
-const meetingStatus = element("meeting-status");
 const shortDate = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", timeZone: "UTC" });
 const monthName = new Intl.DateTimeFormat("ru", { month: "long", year: "numeric", timeZone: "UTC" });
 const markers = {
@@ -31,7 +33,7 @@ async function request(url, options = {}) {
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       element("app").hidden = true;
-      element("member").textContent = "";
+      for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
       calendarStatus.textContent = data.error;
     }
     const errors = Object.values(data.fields || {}).flat().map(error => error.message);
@@ -79,21 +81,33 @@ function dayEvents(day) {
   return events;
 }
 
-function selectDay(day, events) {
-  selected = day.date;
-  for (const button of element("days").querySelectorAll("button")) {
-    button.setAttribute("aria-pressed", String(button.dataset.date === selected));
-  }
-  element("selected-date").textContent = shortDate.format(new Date(day.date));
+function showDayEvents(day) {
   const list = element("agenda");
   list.replaceChildren();
-  for (const [, title, detail] of events) addItem(list, title, detail);
+  for (const [, title, detail] of dayEvents(day)) addItem(list, title, detail);
   if (!list.children.length) addItem(list, "На этот день записей пока нет");
-  form.elements.date.value = selected <= calendar.today ? selected : calendar.today;
+}
+
+function showDayForm(form) {
+  planForm.hidden = form !== planForm;
+  meetingForm.hidden = form !== meetingForm;
+  element("day-actions").hidden = Boolean(form);
+  dayStatus.textContent = "";
+  if (form) form.querySelector("input").focus();
+}
+
+function openDay(day) {
+  selected = day.date;
+  element("selected-date").textContent = shortDate.format(new Date(day.date));
+  showDayEvents(day);
+  planForm.reset();
+  meetingForm.reset();
+  showDayForm(null);
+  element("add-meeting").hidden = selected > calendar.today || !element("people").querySelector("input");
+  dayDialog.showModal();
 }
 
 function renderCalendar() {
-  element("member").textContent = calendar.member.name;
   const first = new Date(calendar.days[0].date);
   element("month").textContent = monthName.format(first);
   const days = element("days");
@@ -104,7 +118,8 @@ function renderCalendar() {
     const events = dayEvents(day);
     const button = document.createElement("button");
     const dateLabel = shortDate.format(new Date(day.date));
-    button.className = day.production ? "day off" : "day";
+    button.className = day.production || [0, 6].includes(new Date(day.date).getUTCDay())
+      ? "day off" : "day";
     button.dataset.date = day.date;
     button.textContent = Number(day.date.slice(-2));
     if (day.date === calendar.today) button.setAttribute("aria-current", "date");
@@ -118,19 +133,13 @@ function renderCalendar() {
       badges.append(badge);
     }
     button.setAttribute("aria-label", [dateLabel, ...kinds.map(kind => markers[kind])].join(", "));
+    button.setAttribute("aria-haspopup", "dialog");
     button.append(badges);
-    button.addEventListener("click", () => selectDay(day, events));
+    button.addEventListener("click", () => {
+      if (!loading && !saving) openDay(day);
+    });
     days.append(button);
   }
-  const initial = calendar.days.find(day => day.date === selected)
-    || calendar.days.find(day => day.date === calendar.today) || calendar.days[0];
-  form.elements.date.max = calendar.today;
-  selectDay(initial, dayEvents(initial));
-  const { country, year, available } = calendar.production;
-  element("production").textContent = available
-    ? `Производственный календарь · ${country} ${year}`
-    : `Производственный календарь для этого месяца недоступен (подключён ${country} ${year}).`;
-
   const tasks = element("tasks");
   tasks.replaceChildren();
   for (const task of calendar.tasks) {
@@ -139,7 +148,6 @@ function renderCalendar() {
   if (!tasks.children.length) addItem(tasks, "На этот месяц задач пока нет");
 
   const people = element("people");
-  const checked = new Set(new FormData(form).getAll("people"));
   people.replaceChildren();
   for (const person of calendar.members.filter(person => person.id !== calendar.member.id)) {
     const label = document.createElement("label");
@@ -147,16 +155,14 @@ function renderCalendar() {
     input.type = "checkbox";
     input.name = "people";
     input.value = person.id;
-    input.checked = checked.has(input.value);
     label.append(input, person.name);
     people.append(label);
   }
-  if (!people.children.length) people.textContent = "Добавьте других участников через администратора.";
 }
 
 async function renderReview(year) {
-  const section = element("review");
-  section.hidden = true;
+  const button = element("open-review");
+  button.hidden = true;
   const review = await request(`/api/review/?year=${year}`);
   if (!review.available) return;
   element("review-heading").textContent = `Итоги ${year} года`;
@@ -167,7 +173,7 @@ async function renderReview(year) {
     for (const entry of entries) addItem(list, entry.name, `Встреч: ${entry.count}`);
     if (!list.children.length) addItem(list, "Записей пока нет");
   }
-  section.hidden = false;
+  button.hidden = false;
 }
 
 async function loadMonth(month = "") {
@@ -191,7 +197,9 @@ function updateButtons() {
   const busy = loading || saving;
   element("prev").disabled = busy || !calendar || calendar.month === "0001-01";
   element("next").disabled = busy || !calendar || calendar.month === "9999-12";
-  element("save").disabled = busy || !element("people").querySelector("input");
+  for (const form of [planForm, meetingForm]) {
+    form.querySelector("button.primary").disabled = busy;
+  }
 }
 
 function moveMonth(offset) {
@@ -202,26 +210,60 @@ function moveMonth(offset) {
 
 element("prev").addEventListener("click", () => moveMonth(-1));
 element("next").addEventListener("click", () => moveMonth(1));
-form.addEventListener("submit", async event => {
-  event.preventDefault();
-  if (loading || saving) return;
-  const data = new FormData(form);
-  saving = true;
-  updateButtons();
-  meetingStatus.textContent = "";
-  try {
-    const meeting = await request("/api/meetings/", { method: "POST", body: data });
-    form.reset();
-    selected = meeting.date;
-    await loadMonth(meeting.date.slice(0, 7));
-    meetingStatus.textContent = "Встреча сохранена.";
-  } catch (error) {
-    meetingStatus.textContent = error.message || "Не удалось сохранить встречу.";
-  } finally {
-    saving = false;
-    updateButtons();
-  }
+element("open-tasks").addEventListener("click", () => element("tasks-dialog").showModal());
+element("open-review").addEventListener("click", () => element("review-dialog").showModal());
+element("add-plan").addEventListener("click", () => showDayForm(planForm));
+element("add-meeting").addEventListener("click", () => showDayForm(meetingForm));
+
+for (const button of document.querySelectorAll("[data-close]")) {
+  button.addEventListener("click", () => button.closest("dialog").close());
+}
+for (const button of document.querySelectorAll("[data-cancel]")) {
+  button.addEventListener("click", () => {
+    const trigger = button.form === planForm ? "add-plan" : "add-meeting";
+    showDayForm(null);
+    element(trigger).focus();
+  });
+}
+dayDialog.addEventListener("close", () => {
+  element("days").querySelector(`[data-date="${selected}"]`)?.focus();
 });
+
+function handleDayForm(form, url, collection, message) {
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (loading || saving) return;
+    const data = new FormData(form);
+    const date = selected;
+    data.set("date", date);
+    saving = true;
+    updateButtons();
+    dayStatus.textContent = "";
+    try {
+      const item = await request(url, { method: "POST", body: data });
+      calendar[collection].push(item);
+      renderCalendar();
+      if (dayDialog.open && selected === date) {
+        showDayEvents(calendar.days.find(day => day.date === date));
+        showDayForm(null);
+        dayStatus.textContent = message;
+        dayDialog.querySelector("[data-close]").focus();
+      }
+      if (collection === "meetings") {
+        await renderReview(calendar.month.slice(0, 4)).catch(error => {
+          calendarStatus.textContent = error.message;
+        });
+      }
+    } catch (error) {
+      if (dayDialog.open && selected === date) dayStatus.textContent = error.message;
+    } finally {
+      saving = false;
+      updateButtons();
+    }
+  });
+}
+handleDayForm(planForm, "/api/plans/", "plans", "Задача сохранена.");
+handleDayForm(meetingForm, "/api/meetings/", "meetings", "Встреча сохранена.");
 
 telegram?.ready();
 if (telegram?.initData) {

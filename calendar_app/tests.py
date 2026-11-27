@@ -112,10 +112,29 @@ class CalendarTests(TestCase):
             self.assertEqual(dec["meetings"][0]["people"], ["Борис"])
             self.assertEqual(dec["days"][30]["production"]["kind"], "transfer")
 
+    def test_member_can_add_task_for_selected_day(self) -> None:
+        client = Client(enforce_csrf_checks=True)
+        url = "/api/plans/"
+        payload = {"date": "2026-12-14", "title": "Заказать подарки", "details": "До вечера"}
+        self.assertEqual(client.post(url, payload).status_code, 401)
+        self.assertEqual(client.post(
+            url, payload, headers={"X-Telegram-Init-Data": signed_data(103)},
+        ).status_code, 403)
+        self.assertEqual(client.post(
+            url, {**payload, "date": "2026-12-32"}, headers=self.headers,
+        ).status_code, 400)
+        response = client.post(url, payload, headers=self.headers)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json(), payload)
+        month = client.get("/api/calendar/?month=2026-12", headers=self.headers).json()
+        self.assertEqual(month["plans"], [payload])
+        self.assertFalse(month["tasks"])
+
     def test_superuser_admin_and_app_shell(self) -> None:
         client = Client(enforce_csrf_checks=True)
         shell = client.get("/")
-        self.assertContains(shell, "Календарь друзей")
+        self.assertContains(shell, 'id="day-dialog"')
+        self.assertNotContains(shell, "Календарь друзей")
         self.assertContains(shell, "calendar_app/app.js")
         url = "/admin/calendar_app/member/"
         self.assertEqual(client.get(url).status_code, 302)
