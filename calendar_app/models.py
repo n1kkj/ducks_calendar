@@ -1,4 +1,7 @@
+from datetime import date
+
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q
 from django.utils import timezone
@@ -14,6 +17,35 @@ class Member(models.Model):
         ordering = ["name", "id"]
         verbose_name = "участник"
         verbose_name_plural = "участники"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class AnnualEvent(models.Model):
+    class Kind(models.TextChoices):
+        BIRTHDAY = "birthday", "День рождения"
+        ANNIVERSARY = "anniversary", "Годовщина"
+
+    name = models.CharField("имя или название", max_length=120)
+    kind = models.CharField("тип", max_length=11, choices=Kind.choices)
+    month = models.PositiveSmallIntegerField("месяц", validators=[MinValueValidator(1), MaxValueValidator(12)])
+    day = models.PositiveSmallIntegerField("день", validators=[MinValueValidator(1), MaxValueValidator(31)])
+
+    class Meta:
+        ordering = ["month", "day", "name"]
+        verbose_name = "ежегодное событие"
+        verbose_name_plural = "ежегодные события"
+        constraints = [
+            models.UniqueConstraint(fields=["month", "day", "kind", "name"], name="unique_annual_event"),
+        ]
+
+    def clean(self) -> None:
+        if self.month is not None and self.day is not None:
+            try:
+                date(2000, self.month, self.day)
+            except ValueError:
+                raise ValidationError({"day": "Укажите существующую дату."}) from None
 
     def __str__(self) -> str:
         return self.name

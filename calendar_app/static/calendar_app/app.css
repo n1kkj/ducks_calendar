@@ -51,11 +51,21 @@ dialog::backdrop { background: rgb(20 36 26 / .45); }
 }
 .dialog-header h2 { margin: 0; }
 .month-header { display: grid; grid-template-columns: auto 1fr auto; align-items: center; text-align: center; gap: .5rem; }
-.month-header h1 { margin: 0; text-transform: capitalize; }
-button, input, textarea { font: inherit; }
+.month-selectors { display: flex; justify-content: center; gap: .35rem; min-width: 0; }
+.month-selectors select {
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: .25rem .35rem;
+  border: 1px solid var(--border);
+  border-radius: .55rem;
+  background: var(--paper);
+  color: inherit;
+  font-weight: 650;
+}
+button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
-button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .arrow, .day, .secondary {
   color: inherit;
   background: #f1f4e9;
@@ -74,6 +84,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .vacation { --mark: #297254; }
 .plan { --mark: #2466aa; }
 .birthday { --mark: #8d438a; }
+.anniversary { --mark: #b24768; }
 .meeting { --mark: #9e5807; }
 .marks span { width: .3rem; height: .3rem; border-radius: 50%; background: var(--mark); }
 .items { list-style: none; padding: 0; margin: 0; }

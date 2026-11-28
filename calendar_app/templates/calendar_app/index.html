@@ -15,7 +15,10 @@
     <section id="app" class="card" aria-label="Календарь на месяц" hidden>
       <div class="month-header">
         <button id="prev" class="arrow" aria-label="Предыдущий месяц">‹</button>
-        <h1 id="month" aria-live="polite"></h1>
+        <div class="month-selectors">
+          <select id="month" aria-label="Месяц"></select>
+          <select id="year" aria-label="Год"></select>
+        </div>
         <button id="next" class="arrow" aria-label="Следующий месяц">›</button>
       </div>
       <div class="weekdays" aria-hidden="true">

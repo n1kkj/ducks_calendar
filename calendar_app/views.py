@@ -15,7 +15,7 @@ from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import DayPlan, Meeting, Member, MonthTask, Vacation
+from .models import AnnualEvent, DayPlan, Meeting, Member, MonthTask, Vacation
 from .production import PRODUCTION_CALENDARS, production_day
 from .telegram import verified_user_id
 
@@ -48,9 +48,8 @@ def app(request: HttpRequest) -> HttpResponse:
     return response
 
 
-def birthday_in_year(birthday: date, year: int) -> date:
-    day = min(birthday.day, monthrange(year, birthday.month)[1])
-    return date(year, birthday.month, day)
+def annual_date(month: int, day: int, year: int) -> date:
+    return date(year, month, min(day, monthrange(year, month)[1]))
 
 
 def meeting_item(meeting: Meeting) -> dict:
@@ -81,12 +80,20 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
         days.append({"date": day, "production": production_day(day, country, year)})
 
     members = list(Member.objects.filter(active=True))
-    birthdays = []
+    birthdays = {}
     for person in members:
         if person.birthday and person.birthday.month == first.month:
-            birthdays.append({
-                "name": person.name, "date": birthday_in_year(person.birthday, first.year),
-            })
+            day = annual_date(person.birthday.month, person.birthday.day, first.year)
+            birthdays[person.name, day] = {"name": person.name, "date": day}
+
+    anniversaries = []
+    for event in AnnualEvent.objects.filter(month=first.month):
+        day = annual_date(event.month, event.day, first.year)
+        item = {"name": event.name, "date": day}
+        if event.kind == AnnualEvent.Kind.BIRTHDAY:
+            birthdays[event.name, day] = item
+        elif event.kind == AnnualEvent.Kind.ANNIVERSARY:
+            anniversaries.append(item)
 
     vacations = Vacation.objects.filter(start__lte=last, end__gte=first).select_related("member")
     meetings = Meeting.objects.filter(date__range=(first, last)).select_related("author")
@@ -108,7 +115,8 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
             "date", "title", "details",
         )),
         "tasks": list(MonthTask.objects.filter(month=first).values("title", "details", "done")),
-        "birthdays": birthdays,
+        "birthdays": list(birthdays.values()),
+        "anniversaries": anniversaries,
         "meetings": [meeting_item(item) for item in meetings.prefetch_related("people")],
     })
 

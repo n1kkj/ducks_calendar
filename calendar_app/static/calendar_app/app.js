@@ -8,10 +8,12 @@ const meetingForm = element("meeting-form");
 const dayStatus = element("day-status");
 const calendarStatus = element("status");
 const shortDate = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", timeZone: "UTC" });
-const monthName = new Intl.DateTimeFormat("ru", { month: "long", year: "numeric", timeZone: "UTC" });
+const monthName = new Intl.DateTimeFormat("ru", { month: "long", timeZone: "UTC" });
+const monthSelect = element("month");
+const yearSelect = element("year");
 const markers = {
   holiday: "Праздник или перенос", vacation: "Отпуск", plan: "План",
-  birthday: "День рождения", meeting: "Встреча",
+  birthday: "День рождения", anniversary: "Годовщина", meeting: "Встреча",
 };
 let calendar;
 let selected;
@@ -75,6 +77,9 @@ function dayEvents(day) {
   for (const birthday of calendar.birthdays.filter(person => person.date === day.date)) {
     events.push(["birthday", `День рождения · ${birthday.name}`]);
   }
+  for (const anniversary of (calendar.anniversaries || []).filter(item => item.date === day.date)) {
+    events.push(["anniversary", anniversary.name]);
+  }
   for (const meeting of calendar.meetings.filter(meeting => meeting.date === day.date)) {
     events.push(["meeting", `Встреча · ${meeting.place}`, [meeting.author, ...meeting.people].join(", ")]);
   }
@@ -109,7 +114,6 @@ function openDay(day) {
 
 function renderCalendar() {
   const first = new Date(calendar.days[0].date);
-  element("month").textContent = monthName.format(first);
   const days = element("days");
   days.replaceChildren();
   const offset = (first.getUTCDay() + 6) % 7;
@@ -189,14 +193,30 @@ async function loadMonth(month = "") {
     calendarStatus.textContent = error.message || "Не удалось загрузить календарь.";
   } finally {
     loading = false;
+    if (calendar) syncMonthSelectors();
     updateButtons();
   }
+}
+
+function syncMonthSelectors() {
+  const [year, month] = calendar.month.split("-");
+  const start = Math.max(1, Number(year) - 10);
+  const end = Math.min(9999, Number(year) + 10);
+  const years = [];
+  for (let number = start; number <= end; number++) {
+    years.push(new Option(String(number), String(number).padStart(4, "0")));
+  }
+  yearSelect.replaceChildren(...years);
+  yearSelect.value = year;
+  monthSelect.value = month;
 }
 
 function updateButtons() {
   const busy = loading || saving;
   element("prev").disabled = busy || !calendar || calendar.month === "0001-01";
   element("next").disabled = busy || !calendar || calendar.month === "9999-12";
+  monthSelect.disabled = busy || !calendar;
+  yearSelect.disabled = busy || !calendar;
   for (const form of [planForm, meetingForm]) {
     form.querySelector("button.primary").disabled = busy;
   }
@@ -210,6 +230,13 @@ function moveMonth(offset) {
 
 element("prev").addEventListener("click", () => moveMonth(-1));
 element("next").addEventListener("click", () => moveMonth(1));
+for (let index = 0; index < 12; index++) {
+  const name = monthName.format(new Date(Date.UTC(2000, index, 1)));
+  monthSelect.add(new Option(name[0].toUpperCase() + name.slice(1), String(index + 1).padStart(2, "0")));
+}
+for (const select of [monthSelect, yearSelect]) {
+  select.addEventListener("change", () => loadMonth(`${yearSelect.value}-${monthSelect.value}`));
+}
 element("open-tasks").addEventListener("click", () => element("tasks-dialog").showModal());
 element("open-review").addEventListener("click", () => element("review-dialog").showModal());
 element("add-plan").addEventListener("click", () => showDayForm(planForm));

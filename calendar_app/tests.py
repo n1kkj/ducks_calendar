@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, override_settings
 
-from .models import DayPlan, Meeting, Member, MonthTask, Vacation
+from .models import AnnualEvent, DayPlan, Meeting, Member, MonthTask, Vacation
 
 TOKEN = "local-test-token"
 
@@ -74,15 +74,29 @@ class CalendarTests(TestCase):
         self.assertEqual(data["days"][9]["production"]["kind"], "weekend")
         self.assertEqual(data["plans"], [{"date": "2026-01-09", "title": "Кино", "details": ""}])
         self.assertEqual(data["tasks"][0]["title"], "Список подарков")
-        self.assertEqual(data["birthdays"], [{"name": "Борис", "date": "2026-01-09"}])
+        self.assertIn({"name": "Борис", "date": "2026-01-09"}, data["birthdays"])
         self.assertEqual(self.client.get(
             "/api/calendar/?month=2026-13", headers=self.headers,
         ).status_code, 400)
         february = self.client.get("/api/calendar/?month=2026-02", headers=self.headers).json()
-        self.assertEqual(february["birthdays"], [{"name": "Алиса", "date": "2026-02-28"}])
+        self.assertIn({"name": "Алиса", "date": "2026-02-28"}, february["birthdays"])
         leap_year = self.client.get("/api/calendar/?month=2028-02", headers=self.headers).json()
-        self.assertEqual(leap_year["birthdays"], [{"name": "Алиса", "date": "2028-02-29"}])
+        self.assertIn({"name": "Алиса", "date": "2028-02-29"}, leap_year["birthdays"])
         self.assertFalse(leap_year["production"]["available"])
+
+    def test_seeded_annual_events(self) -> None:
+        self.assertEqual(AnnualEvent.objects.filter(kind=AnnualEvent.Kind.BIRTHDAY).count(), 35)
+        self.assertEqual(AnnualEvent.objects.filter(kind=AnnualEvent.Kind.ANNIVERSARY).count(), 1)
+        for year in (2026, 2027):
+            with self.subTest(year=year):
+                june = self.client.get(f"/api/calendar/?month={year}-06", headers=self.headers).json()
+                self.assertIn({
+                    "name": "Татьяна (Мама Даши)", "date": f"{year}-06-04",
+                }, june["birthdays"])
+                self.assertNotIn("Татьяна (Мама Даши)", [member["name"] for member in june["members"]])
+                may = self.client.get(f"/api/calendar/?month={year}-05", headers=self.headers).json()
+                self.assertEqual(may["anniversaries"], [{"name": "Годовщина", "date": f"{year}-05-05"}])
+                self.assertNotIn("Годовщина", [birthday["name"] for birthday in may["birthdays"]])
 
     def test_meeting_and_year_review(self) -> None:
         client = Client(enforce_csrf_checks=True)

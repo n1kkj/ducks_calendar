@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import DayPlan, Meeting, Member, MonthTask, Vacation
+from .models import AnnualEvent, DayPlan, Meeting, Member, MonthTask, Vacation
 
 
 @admin.register(Member)
@@ -8,6 +8,13 @@ class MemberAdmin(admin.ModelAdmin):
     list_display = ("name", "telegram_id", "active", "birthday")
     list_filter = ("active",)
     search_fields = ("name", "=telegram_id")
+
+
+@admin.register(AnnualEvent)
+class AnnualEventAdmin(admin.ModelAdmin):
+    list_display = ("name", "kind", "day", "month")
+    list_filter = ("kind", "month")
+    search_fields = ("name",)
 
 
 @admin.register(Vacation)
