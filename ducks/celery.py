@@ -16,6 +16,11 @@ app.conf.update(
             "schedule": crontab(hour=10, minute=0),
             "options": {"expires": 8 * 60 * 60},
         },
+        "calendar-weekly-digest": {
+            "task": "calendar_app.tasks.deliver_weekly_digest",
+            "schedule": crontab(hour=10, minute=0, day_of_week="monday"),
+            "options": {"expires": 8 * 60 * 60},
+        },
     },
 )
 app.autodiscover_tasks()

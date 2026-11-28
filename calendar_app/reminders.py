@@ -10,6 +10,23 @@ logger = logging.getLogger(__name__)
 NOTICE = {7: "Через неделю", 1: "Завтра", 0: "Сегодня"}
 
 
+def send_once(client: TelegramClient, telegram_id: int, day: date, key: str, offset: int, text: str) -> None:
+    delivery = {
+        "telegram_id": telegram_id, "event_date": day,
+        "event_key": key, "days_before": offset,
+    }
+    if ReminderDelivery.objects.filter(**delivery).exists():
+        return
+    try:
+        client.send(telegram_id, text)
+    except TelegramError as error:
+        if error.status not in (400, 403):
+            raise
+        logger.warning("Участник %s недоступен для уведомлений в Telegram.", telegram_id)
+    else:
+        ReminderDelivery.objects.get_or_create(**delivery)
+
+
 def scheduled_events(day: date) -> list:
     events = [
         (f"plan:{item.pk}", item.title) for item in DayPlan.objects.filter(date=day)
@@ -19,7 +36,7 @@ def scheduled_events(day: date) -> list:
         for item in Vacation.objects.filter(start=day).select_related("member")
     )
     events.extend(
-        (f"meeting:{item.pk}", f"Встреча · {item.place}")
+        (f"meeting:{item.pk}", f"Встреча · {item.label}")
         for item in Meeting.objects.filter(date=day)
     )
     events.extend(
@@ -49,17 +66,4 @@ def send_reminders(client: TelegramClient, today: date) -> None:
         day = today + timedelta(days=days_before)
         for key, title in scheduled_events(day):
             for telegram_id in recipients:
-                delivery = {
-                    "telegram_id": telegram_id, "event_date": day,
-                    "event_key": key, "days_before": days_before,
-                }
-                if ReminderDelivery.objects.filter(**delivery).exists():
-                    continue
-                try:
-                    client.send(telegram_id, f"{label} · {day:%d.%m.%Y}\n{title}")
-                except TelegramError as error:
-                    if error.status not in (400, 403):
-                        raise
-                    logger.warning("Участник %s недоступен для уведомлений в Telegram.", telegram_id)
-                else:
-                    ReminderDelivery.objects.get_or_create(**delivery)
+                send_once(client, telegram_id, day, key, days_before, f"{label} · {day:%d.%m.%Y}\n{title}")

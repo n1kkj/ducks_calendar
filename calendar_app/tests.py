@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import json
 import time
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
@@ -12,6 +12,7 @@ from django.test import Client, TestCase, override_settings
 from .management.commands.run_calendar_bot import handle_update, parse_event
 from .models import AnnualEvent, BotDraft, DayPlan, Meeting, Member, MonthTask, ReminderDelivery, Vacation
 from .reminders import send_reminders
+from .weekly import send_weekly_digest
 
 TOKEN = "local-test-token"
 
@@ -113,8 +114,7 @@ class CalendarTests(TestCase):
         url = "/api/meetings/"
         with patch("django.utils.timezone.localdate", return_value=date(2026, 11, 30)):
             self.assertFalse(client.get("/api/review/", headers=self.headers).json()["available"])
-            for day, person in (("2026-12-01", self.bob), ("2026-10-21", self.inactive),
-                                ("2026-10-21", self.alice)):
+            for day, person in (("2026-10-21", self.inactive), ("2026-10-21", self.alice)):
                 response = client.post(
                     url, {"date": day, "place": "Парк", "people": person.pk}, headers=self.headers,
                 )
@@ -260,3 +260,70 @@ class CalendarTests(TestCase):
         self.assertEqual(set(ReminderDelivery.objects.values_list("days_before", flat=True)), {0, 1, 7})
         self.assertEqual(set(ReminderDelivery.objects.values_list("telegram_id", flat=True)), {101, 102})
         self.assertNotIn("День России", " ".join(call.args[1] for call in telegram.send.call_args_list))
+
+    def test_weekly_digest_contains_only_previous_week_stats(self) -> None:
+        telegram = Mock()
+        monday = date(2026, 12, 28)
+        DayPlan.objects.create(date="2026-12-29", title="Купить подарки")
+        DayPlan.objects.create(date="2027-01-04", title="Слишком поздно")
+        MonthTask.objects.create(month="2026-12-01", title="Подвести итоги")
+        MonthTask.objects.create(month="2027-01-01", title="Разобрать подарки")
+        MonthTask.objects.create(month="2027-01-01", title="Выполнено", done=True)
+        Vacation.objects.create(member=self.alice, start="2026-12-26", end="2027-01-03")
+        meeting = Meeting.objects.create(date="2026-12-21", place="Музей", author=self.alice)
+        meeting.people.add(self.bob)
+        Meeting.objects.create(date="2026-12-27", place="музей", author=self.alice)
+        Meeting.objects.create(date="2026-12-20", place="Вне периода", author=self.bob)
+        Meeting.objects.create(date="2026-12-28", place="Встреча текущего понедельника", author=self.bob)
+        send_weekly_digest(telegram, monday)
+        send_weekly_digest(telegram, monday)
+        send_weekly_digest(telegram, monday + timedelta(days=1))
+        messages = dict(call.args for call in telegram.send.call_args_list)
+        self.assertEqual(telegram.send.call_count, 2)
+        self.assertEqual(set(messages), {101, 102})
+        for message in messages.values():
+            self.assertTrue(message.startswith("Ваша статистика · 21.12–27.12\n"))
+            for item in ("Купить подарки", "Подвести итоги", "Разобрать подарки", "Отпуск · Алиса",
+                         "Ирина (Бабушка Никиты)", "Слишком поздно", "Календарь на неделю"):
+                self.assertNotIn(item, message)
+        self.assertIn("Встреч с вашим участием: 2", messages[101])
+        self.assertIn("Встреч, записанных вами: 2", messages[101])
+        self.assertIn("Разных мест: 1", messages[101])
+        self.assertIn("Встреч с вашим участием: 1", messages[102])
+        self.assertIn("Встреч, записанных вами: 0", messages[102])
+
+
+    def test_named_meeting_uses_contacts_from_birthdays(self) -> None:
+        guest = AnnualEvent.objects.get(name="Татьяна (Мама Даши)")
+        anniversary = AnnualEvent.objects.get(kind=AnnualEvent.Kind.ANNIVERSARY)
+        payload = {"date": "2026-12-15", "title": "Кино", "guests": guest.pk}
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 1)):
+            month = self.client.get("/api/calendar/", headers=self.headers).json()
+            self.assertIn({"id": guest.pk, "name": guest.name}, month["meeting_guests"])
+            self.assertNotIn(anniversary.pk, [item["id"] for item in month["meeting_guests"]])
+            invalid = self.client.post(
+                "/api/meetings/", {**payload, "guests": anniversary.pk}, headers=self.headers,
+            )
+            self.assertEqual(invalid.status_code, 400)
+            response = self.client.post("/api/meetings/", payload, headers=self.headers)
+            self.assertEqual(response.status_code, 201, response.content)
+            meeting = Meeting.objects.get()
+            self.assertEqual(meeting.author, self.alice)
+            self.assertEqual(list(meeting.guests.all()), [guest])
+            self.assertEqual(response.json()["title"], "Кино")
+            self.assertEqual(response.json()["people"], [guest.name])
+            review = self.client.get("/api/review/?year=2026", headers=self.headers).json()
+            self.assertEqual(review["total"], 0)
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 16)):
+            response = self.client.post(
+                f"/api/events/meeting/{meeting.pk}/", {**payload, "title": "Ужин"},
+                headers={"X-Telegram-Init-Data": signed_data(102)},
+            )
+            self.assertEqual(response.status_code, 200)
+            meeting.refresh_from_db()
+            self.assertEqual(meeting.title, "Ужин")
+            self.assertEqual(meeting.author, self.alice)
+            review = self.client.get("/api/review/?year=2026", headers=self.headers).json()
+            self.assertEqual(review["total"], 1)
+            self.assertEqual(review["places"], [])
+            self.assertIn({"name": guest.name, "count": 1}, review["people"])

@@ -99,7 +99,7 @@ function dayEvents(day) {
     events.push(["anniversary", anniversary.name, "", anniversary.edit]);
   }
   for (const meeting of calendar.meetings.filter(meeting => meeting.date === day.date)) {
-    events.push(["meeting", `Встреча · ${meeting.place}`, [meeting.author, ...meeting.people].join(", "), meeting.edit]);
+    events.push(["meeting", `Встреча · ${meeting.title || meeting.place}`, [meeting.place && meeting.place !== meeting.title ? meeting.place : "", [meeting.author, ...meeting.people].join(", ")].filter(Boolean).join(" · "), meeting.edit]);
   }
   return events;
 }
@@ -127,7 +127,6 @@ function openDay(day) {
   planForm.reset();
   meetingForm.reset();
   showDayForm(null);
-  element("add-meeting").hidden = selected > calendar.today || !element("people").querySelector("input");
   if (!dayDialog.open) dayDialog.showModal();
 }
 
@@ -166,16 +165,25 @@ function renderCalendar() {
   while (days.children.length < 42) addBlankDay(days);
   const people = element("people");
   people.replaceChildren();
-  for (const person of calendar.members.filter(person => person.id !== calendar.member.id)) {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.name = "people";
-    input.value = person.id;
-    label.append(input, person.name);
-    people.append(label);
+  for (const person of calendar.meeting_guests || []) {
+    people.append(personCheckbox("guests", person.id, person.name, false));
   }
+  const saveMeeting = meetingForm.querySelector("button.primary");
+  saveMeeting.disabled = loading || saving || !people.children.length;
+  if (!people.children.length) people.textContent = "Добавьте дни рождения в ежегодные события.";
 }
+
+function personCheckbox(field, id, name, checked) {
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.name = field;
+  input.value = id;
+  input.checked = checked;
+  label.append(input, name);
+  return label;
+}
+
 
 async function renderReview(year) {
   const button = element("open-review");
@@ -304,11 +312,14 @@ function updateButtons() {
   monthButton.disabled = busy || !calendar;
   yearButton.disabled = busy || !calendar;
   for (const form of [planForm, meetingForm, editForm]) {
-    form.querySelector("button.primary").disabled = busy;
+    form.querySelector("button.primary").disabled = busy || (
+      form === meetingForm && !element("people").querySelector("input")
+    );
   }
 }
 
 function moveMonth(offset) {
+  if (element(offset < 0 ? "prev" : "next").disabled) return;
   if (level !== "days") {
     browseYear = level === "years"
       ? Math.floor((browseYear - 1) / 12) * 12 + 1 + offset * 12
@@ -345,29 +356,27 @@ dayDialog.addEventListener("close", () => {
   element("days").querySelector(`[data-date="${selected}"]`)?.focus();
 });
 
-for (const dialog of document.querySelectorAll("dialog")) {
-  let pressedOutside = false;
-  function outside(event) {
-    const {left, right, top, bottom} = dialog.getBoundingClientRect();
-    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
-  }
-  dialog.addEventListener("pointerdown", event => { pressedOutside = outside(event); });
-  dialog.addEventListener("click", event => {
-    if (pressedOutside && outside(event)) dialog.close();
-    pressedOutside = false;
-  });
+for (const shade of document.querySelectorAll(".dialog-shade")) {
+  shade.addEventListener("click", () => shade.closest("dialog").close());
 }
 
 let pinchStart = 0;
 let pinchScale = 1;
+let swipeStart = null;
 function touchDistance(touches) {
   return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
 }
 const calendarCard = element("app");
 calendarCard.addEventListener("touchstart", event => {
-  if (event.touches.length === 2 && (event.target.closest(".days") || event.target.closest(".overview"))) {
-    pinchStart = touchDistance(event.touches);
-    pinchScale = 1;
+  if (event.touches.length > 1) {
+    swipeStart = null;
+    if (event.touches.length === 2 && event.target.closest(".days, .overview")) {
+      pinchStart = touchDistance(event.touches);
+      pinchScale = 1;
+    }
+  } else if (event.target.closest(".days")) {
+    const [touch] = event.touches;
+    swipeStart = {x: touch.clientX, y: touch.clientY};
   }
 }, {passive: true});
 calendarCard.addEventListener("touchmove", event => {
@@ -377,6 +386,17 @@ calendarCard.addEventListener("touchmove", event => {
   }
 }, {passive: false});
 calendarCard.addEventListener("touchend", event => {
+  if (swipeStart && event.touches.length === 0) {
+    const [touch] = event.changedTouches;
+    const x = touch.clientX - swipeStart.x;
+    const y = touch.clientY - swipeStart.y;
+    swipeStart = null;
+    if (level === "days" && Math.abs(x) >= 45 && Math.abs(x) > Math.abs(y) * 1.5) {
+      suppressTapUntil = Date.now() + 350;
+      moveMonth(x < 0 ? 1 : -1);
+    }
+    return;
+  }
   if (!pinchStart || event.touches.length >= 2) return;
   pinchStart = 0;
   suppressTapUntil = Date.now() + 350;
@@ -387,7 +407,10 @@ calendarCard.addEventListener("touchend", event => {
     showMonth(`${String(browseYear).padStart(4, "0")}-${calendar.month.slice(5)}`);
   }
 });
-calendarCard.addEventListener("touchcancel", () => { pinchStart = 0; });
+calendarCard.addEventListener("touchcancel", () => {
+  pinchStart = 0;
+  swipeStart = null;
+});
 
 const EDIT_LABELS = {
   date: ["Дата", "date"], title: ["Задача", "text", 200], details: ["Подробности", "textarea"],
@@ -402,23 +425,16 @@ function openEditor(item) {
   const fields = element("edit-fields");
   fields.replaceChildren();
   for (const [key, value] of Object.entries(item.fields)) {
-    if (key === "people") {
+    if (key === "people" || key === "guests") {
+      if (key === "people" && !value.length) continue;
       const group = document.createElement("fieldset");
       const legend = document.createElement("legend");
-      legend.textContent = "С кем";
+      legend.textContent = key === "guests" ? "С кем" : "Участники старой записи";
       const people = document.createElement("div");
-      people.className = "people";
-      const options = new Map([...calendar.members, ...value].map(person => [person.id, person.name]));
-      for (const [id, name] of options) {
-        if (id === item.author) continue;
-        const label = document.createElement("label");
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.name = key;
-        input.value = id;
-        input.checked = value.some(person => person.id === id);
-        label.append(input, name);
-        people.append(label);
+      people.className = "people guest-list";
+      const options = key === "guests" ? [...(calendar.meeting_guests || []), ...value] : value;
+      for (const [id, name] of new Map(options.map(person => [person.id, person.name]))) {
+        people.append(personCheckbox(key, id, name, value.some(person => person.id === id)));
       }
       group.append(legend, people);
       fields.append(group);
@@ -430,14 +446,13 @@ function openEditor(item) {
     if (type !== "textarea") input.type = type;
     input.name = key;
     input.value = value ?? "";
-    input.required = !["details", "note"].includes(key);
+    input.required = !["details", "note", "place"].includes(key) && !(item.kind === "meeting" && key === "title");
     if (type === "number") {
       input.min = 1;
       input.max = limit;
     }
     if (type === "text") input.maxLength = limit;
-    if (key === "date" && item.kind === "meeting") input.max = calendar.today;
-    label.append(caption, input);
+    label.append(item.kind === "meeting" && key === "title" ? "Название встречи" : caption, input);
     fields.append(label);
   }
   showDayForm(editForm);

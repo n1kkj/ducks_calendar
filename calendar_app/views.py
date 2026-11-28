@@ -51,11 +51,14 @@ def app(request: HttpRequest) -> HttpResponse:
 
 def meeting_item(meeting: Meeting) -> dict:
     attendees = [person for person in meeting.people.all() if person.pk != meeting.author_id]
+    names = meeting.attendees()
+    names.pop(("member", meeting.author_id))
     return {
-        "id": meeting.pk, "date": meeting.date, "place": meeting.place,
-        "author": meeting.author.name, "people": [person.name for person in attendees],
+        "id": meeting.pk, "date": meeting.date, "place": meeting.place, "title": meeting.label,
+        "author": meeting.author.name, "people": list(names.values()),
         "edit": {"kind": "meeting", "id": meeting.pk, "fields": {
-            "date": meeting.date, "place": meeting.place,
+            "date": meeting.date, "title": meeting.title, "place": meeting.place,
+            "guests": [{"id": guest.pk, "name": guest.name} for guest in meeting.guests.all()],
             "people": [{"id": person.pk, "name": person.name} for person in attendees],
         }, "author": meeting.author_id},
     }
@@ -111,6 +114,9 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
         "today": today,
         "member": {"id": member.pk, "name": member.name},
         "members": [{"id": person.pk, "name": person.name} for person in members],
+        "meeting_guests": list(AnnualEvent.objects.filter(
+            kind=AnnualEvent.Kind.BIRTHDAY,
+        ).order_by("name", "pk").values("id", "name")),
         "production": {
             "country": country, "year": year,
             "available": (country, year) in PRODUCTION_CALENDARS and first.year == year,
@@ -127,14 +133,14 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
         "tasks": list(MonthTask.objects.filter(month=first).values("title", "details", "done")),
         "birthdays": list(birthdays.values()),
         "anniversaries": anniversaries,
-        "meetings": [meeting_item(item) for item in meetings.prefetch_related("people")],
+        "meetings": [meeting_item(item) for item in meetings.prefetch_related("people", "guests")],
     })
 
 
 class MeetingForm(forms.ModelForm):
     class Meta:
         model = Meeting
-        fields = ("date", "place", "people")
+        fields = ("date", "title", "place", "people", "guests")
 
     def __init__(self, data: object, member: Member, instance: Meeting | None = None) -> None:
         super().__init__(data=data, instance=instance)
@@ -142,6 +148,12 @@ class MeetingForm(forms.ModelForm):
         if instance is not None:
             people = people | instance.people.all()
         self.fields["people"].queryset = people.exclude(pk=member.pk).distinct()
+
+    def clean(self) -> dict:
+        cleaned = super().clean()
+        if not cleaned.get("people") and not cleaned.get("guests"):
+            self.add_error("guests", "Выберите, с кем была или будет встреча.")
+        return cleaned
 
     def clean_place(self) -> str:
         return " ".join(self.cleaned_data["place"].split())
@@ -195,7 +207,7 @@ EDIT_FIELDS = {
     "annual": (AnnualEvent, ("name", "month", "day")),
     "vacation": (Vacation, ("start", "end", "note")),
     "member-birthday": (Member, ("birthday",)),
-    "meeting": (Meeting, ("date", "place", "people")),
+    "meeting": (Meeting, MeetingForm.Meta.fields),
 }
 
 
@@ -237,7 +249,7 @@ def year_review(request: HttpRequest, member: Member) -> JsonResponse:
         return JsonResponse({"year": year, "available": False})
 
     meetings = Meeting.objects.filter(date__range=(first, min(last, today)))
-    meetings = meetings.select_related("author").prefetch_related("people")
+    meetings = meetings.select_related("author").prefetch_related("people", "guests")
     places = Counter()
     place_names = {}
     people = Counter()
@@ -245,14 +257,14 @@ def year_review(request: HttpRequest, member: Member) -> JsonResponse:
     for meeting in meetings:
         place = " ".join(meeting.place.split())
         key = place.casefold()
-        places[key] += 1
-        place_names.setdefault(key, place)
-        attendees = {person.pk: person.name for person in meeting.people.all()}
-        attendees[meeting.author_id] = meeting.author.name
+        if place:
+            places[key] += 1
+            place_names.setdefault(key, place)
+        attendees = meeting.attendees()
         people.update(attendees.keys())
         person_names.update(attendees)
     return JsonResponse({
-        "year": year, "available": True, "total": sum(places.values()),
+        "year": year, "available": True, "total": len(meetings),
         "places": [{"name": place_names[key], "count": count} for key, count in places.most_common()],
         "people": [{"name": person_names[key], "count": count} for key, count in people.most_common()],
     })

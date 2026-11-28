@@ -4,7 +4,6 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q
-from django.utils import timezone
 
 
 class Member(models.Model):
@@ -29,6 +28,9 @@ class AnnualEvent(models.Model):
 
     name = models.CharField("имя или название", max_length=120)
     kind = models.CharField("тип", max_length=11, choices=Kind.choices)
+    member = models.ForeignKey(
+        Member, models.SET_NULL, blank=True, null=True, verbose_name="аккаунт участника",
+    )
     month = models.PositiveSmallIntegerField("месяц", validators=[MinValueValidator(1), MaxValueValidator(12)])
     day = models.PositiveSmallIntegerField("день", validators=[MinValueValidator(1), MaxValueValidator(31)])
 
@@ -103,22 +105,41 @@ class MonthTask(models.Model):
 
 class Meeting(models.Model):
     date = models.DateField("дата встречи", db_index=True)
-    place = models.CharField("место", max_length=160)
+    title = models.CharField("название", max_length=200, blank=True)
+    place = models.CharField("место", max_length=160, blank=True)
     author = models.ForeignKey(Member, models.PROTECT, verbose_name="кто отметил")
-    people = models.ManyToManyField(Member, verbose_name="с кем встретились", related_name="meetings")
+    people = models.ManyToManyField(
+        Member, blank=True, verbose_name="участники старых записей", related_name="meetings",
+    )
+    guests = models.ManyToManyField(
+        AnnualEvent, blank=True, verbose_name="с кем встретились",
+        limit_choices_to={"kind": AnnualEvent.Kind.BIRTHDAY},
+    )
 
     class Meta:
         ordering = ["date", "id"]
-        verbose_name = "состоявшаяся встреча"
-        verbose_name_plural = "состоявшиеся встречи"
+        verbose_name = "встреча"
+        verbose_name_plural = "встречи"
 
     def clean(self) -> None:
         super().clean()
-        if self.date and self.date > timezone.localdate():
-            raise ValidationError({"date": "Укажите дату состоявшейся встречи."})
+        if not (self.title or self.place):
+            raise ValidationError({"title": "Укажите название встречи."})
+
+    @property
+    def label(self) -> str:
+        return self.title or self.place
+
+    def attendees(self) -> dict:
+        attendees = {("member", person.pk): person.name for person in self.people.all()}
+        for guest in self.guests.all():
+            key = ("member", guest.member_id) if guest.member_id else ("guest", guest.pk)
+            attendees.setdefault(key, guest.name)
+        attendees["member", self.author_id] = self.author.name
+        return attendees
 
     def __str__(self) -> str:
-        return f"{self.place} · {self.date}"
+        return f"{self.label} · {self.date}"
 
 
 class BotDraft(models.Model):

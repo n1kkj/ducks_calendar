@@ -33,53 +33,60 @@
   </main>
 
   <dialog id="day-dialog" aria-labelledby="selected-date">
-    <div class="dialog-header">
-      <h2 id="selected-date"></h2>
-      <button type="button" class="close secondary" aria-label="Закрыть" data-close autofocus>×</button>
+    <div class="dialog-shade" aria-hidden="true"></div>
+    <div class="dialog-panel">
+      <div class="dialog-header">
+        <h2 id="selected-date"></h2>
+        <button type="button" class="close secondary" aria-label="Закрыть" data-close autofocus>×</button>
+      </div>
+      <ul id="agenda" class="items"></ul>
+      <p id="day-status" role="status"></p>
+      <div class="actions" id="day-actions">
+        <button id="add-plan" class="primary">Добавить задачу</button>
+        <button id="add-meeting" class="secondary">Добавить встречу</button>
+      </div>
+      <form id="plan-form" hidden>
+        <label>Задача<input name="title" maxlength="200" required></label>
+        <label>Подробности<textarea name="details" rows="2"></textarea></label>
+        <div class="actions">
+          <button class="primary">Сохранить задачу</button>
+          <button type="button" class="secondary" data-cancel>Отмена</button>
+        </div>
+      </form>
+      <form id="meeting-form" hidden>
+        <label>Название встречи<input name="title" maxlength="200" required></label>
+        <label>Место (необязательно)<input name="place" maxlength="160"></label>
+        <fieldset>
+          <legend>С кем</legend>
+          <div id="people" class="people guest-list"></div>
+        </fieldset>
+        <div class="actions">
+          <button class="primary">Сохранить встречу</button>
+          <button type="button" class="secondary" data-cancel>Отмена</button>
+        </div>
+      </form>
+      <form id="edit-form" hidden>
+        <div id="edit-fields"></div>
+        <div class="actions">
+          <button class="primary">Сохранить изменения</button>
+          <button type="button" class="secondary" data-cancel>Отмена</button>
+        </div>
+      </form>
     </div>
-    <ul id="agenda" class="items"></ul>
-    <p id="day-status" role="status"></p>
-    <div class="actions" id="day-actions">
-      <button id="add-plan" class="primary">Добавить задачу</button>
-      <button id="add-meeting" class="secondary">Отметить встречу</button>
-    </div>
-    <form id="plan-form" hidden>
-      <label>Задача<input name="title" maxlength="200" required></label>
-      <label>Подробности<textarea name="details" rows="2"></textarea></label>
-      <div class="actions">
-        <button class="primary">Сохранить задачу</button>
-        <button type="button" class="secondary" data-cancel>Отмена</button>
-      </div>
-    </form>
-    <form id="meeting-form" hidden>
-      <label>Место<input name="place" maxlength="160" required></label>
-      <fieldset>
-        <legend>С кем</legend>
-        <div id="people" class="people"></div>
-      </fieldset>
-      <div class="actions">
-        <button class="primary">Сохранить встречу</button>
-        <button type="button" class="secondary" data-cancel>Отмена</button>
-      </div>
-    </form>
-    <form id="edit-form" hidden>
-      <div id="edit-fields"></div>
-      <div class="actions">
-        <button class="primary">Сохранить изменения</button>
-        <button type="button" class="secondary" data-cancel>Отмена</button>
-      </div>
-    </form>
   </dialog>
 
   <dialog id="review-dialog" aria-labelledby="review-heading">
-    <div class="dialog-header">
-      <h2 id="review-heading"></h2>
-      <button type="button" class="close secondary" aria-label="Закрыть" data-close autofocus>×</button>
-    </div>
-    <p id="total"></p>
-    <div class="review-columns">
-      <div><h3>Места</h3><ul id="places" class="items"></ul></div>
-      <div><h3>Люди</h3><ul id="review-people" class="items"></ul></div>
+    <div class="dialog-shade" aria-hidden="true"></div>
+    <div class="dialog-panel">
+      <div class="dialog-header">
+        <h2 id="review-heading"></h2>
+        <button type="button" class="close secondary" aria-label="Закрыть" data-close autofocus>×</button>
+      </div>
+      <p id="total"></p>
+      <div class="review-columns">
+        <div><h3>Места</h3><ul id="places" class="items"></ul></div>
+        <div><h3>Люди</h3><ul id="review-people" class="items"></ul></div>
+      </div>
     </div>
   </dialog>
 </body>
