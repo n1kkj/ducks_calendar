@@ -117,7 +117,8 @@ function showDayForm(form) {
   editForm.hidden = form !== editForm;
   element("day-actions").hidden = Boolean(form);
   dayStatus.textContent = "";
-  if (form) form.querySelector("input, textarea").focus();
+  if (form === editForm) dayDialog.querySelector("[data-close]").focus();
+  else if (form) form.querySelector("input, textarea").focus();
 }
 
 function openDay(day) {
@@ -126,6 +127,7 @@ function openDay(day) {
   showDayEvents(day);
   planForm.reset();
   meetingForm.reset();
+  renderGuestPicker(element("people"), "guests", calendar.meeting_guests || [], []);
   showDayForm(null);
   if (!dayDialog.open) dayDialog.showModal();
 }
@@ -163,27 +165,56 @@ function renderCalendar() {
     days.append(button);
   }
   while (days.children.length < 42) addBlankDay(days);
-  const people = element("people");
-  people.replaceChildren();
-  for (const person of calendar.meeting_guests || []) {
-    people.append(personCheckbox("guests", person.id, person.name, false));
+}
+
+function renderGuestPicker(container, field, options, selectedPeople) {
+  container.replaceChildren();
+  const names = new Map([...options, ...selectedPeople].map(person => [String(person.id), person.name]));
+  const selectedIds = new Set(selectedPeople.map(person => String(person.id)));
+  if (!names.size) {
+    container.textContent = "Добавьте дни рождения в ежегодные события.";
+    return;
   }
-  const saveMeeting = meetingForm.querySelector("button.primary");
-  saveMeeting.disabled = loading || saving || !people.children.length;
-  if (!people.children.length) people.textContent = "Добавьте дни рождения в ежегодные события.";
-}
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", "Добавить человека");
+  const chips = document.createElement("div");
+  chips.className = "guest-chips";
+  container.append(select, chips);
 
-function personCheckbox(field, id, name, checked) {
-  const label = document.createElement("label");
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.name = field;
-  input.value = id;
-  input.checked = checked;
-  label.append(input, name);
-  return label;
-}
+  function refresh() {
+    select.replaceChildren(new Option("Добавить человека…", ""));
+    chips.replaceChildren();
+    for (const [id, name] of names) {
+      if (!selectedIds.has(id)) {
+        select.add(new Option(name, id));
+        continue;
+      }
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = field;
+      input.value = id;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "guest-chip";
+      remove.textContent = `${name} ×`;
+      remove.setAttribute("aria-label", `Убрать: ${name}`);
+      remove.addEventListener("click", () => {
+        selectedIds.delete(id);
+        refresh();
+        select.focus();
+      });
+      chips.append(input, remove);
+    }
+    select.disabled = selectedIds.size === names.size;
+    select.options[0].text = select.disabled ? "Все люди выбраны" : "Добавить человека…";
+  }
 
+  select.addEventListener("change", () => {
+    if (names.has(select.value)) selectedIds.add(select.value);
+    refresh();
+  });
+  refresh();
+}
 
 async function renderReview(year) {
   const button = element("open-review");
@@ -313,7 +344,7 @@ function updateButtons() {
   yearButton.disabled = busy || !calendar;
   for (const form of [planForm, meetingForm, editForm]) {
     form.querySelector("button.primary").disabled = busy || (
-      form === meetingForm && !element("people").querySelector("input")
+      form === meetingForm && !calendar?.meeting_guests?.length
     );
   }
 }
@@ -431,11 +462,9 @@ function openEditor(item) {
       const legend = document.createElement("legend");
       legend.textContent = key === "guests" ? "С кем" : "Участники старой записи";
       const people = document.createElement("div");
-      people.className = "people guest-list";
-      const options = key === "guests" ? [...(calendar.meeting_guests || []), ...value] : value;
-      for (const [id, name] of new Map(options.map(person => [person.id, person.name]))) {
-        people.append(personCheckbox(key, id, name, value.some(person => person.id === id)));
-      }
+      people.className = "guest-picker";
+      const options = key === "guests" ? calendar.meeting_guests || [] : value;
+      renderGuestPicker(people, key, options, value);
       group.append(legend, people);
       fields.append(group);
       continue;

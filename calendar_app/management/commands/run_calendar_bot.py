@@ -12,6 +12,16 @@ from ducks.telegram_api import TelegramClient, TelegramError
 FORMAT = "Отправьте «ДД.ММ.ГГГГ - событие», например «15.12.2026 - В театр». Можно указать дату в виде ГГГГ-ММ-ДД."
 
 
+def polling_error(error: TelegramError | OperationalError) -> str:
+    if isinstance(error, OperationalError):
+        return "База календаря временно недоступна."
+    if error.status == 409:
+        return "Telegram вернул HTTP 409. Проверьте, отключён ли webhook и запущен ли только один обработчик этого бота."
+    if error.status == 401:
+        return "Telegram отклонил токен бота (HTTP 401). Проверьте TELEGRAM_BOT_TOKEN."
+    return str(error)
+
+
 def parse_event(text: str) -> tuple | None:
     match = re.fullmatch(r"\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})\s*[-–—]\s*(.+?)\s*", text)
     if not match or not match[2].strip() or len(match[2].strip()) > 200:
@@ -89,13 +99,17 @@ class Command(BaseCommand):
         except ValueError as error:
             raise CommandError(str(error)) from None
         cursor, _ = BotCursor.objects.get_or_create(pk=1)
-        self.stdout.write("Бот календаря запущен.")
+        self.stdout.write("Начинаем опрос Telegram через прокси.")
+        connected = False
         while True:
             try:
                 updates = client.call("getUpdates", {
                     "offset": cursor.next_update, "timeout": 25,
                     "allowed_updates": ["message", "callback_query"],
                 }, timeout=35)
+                if not connected:
+                    self.stdout.write("Telegram принимает запросы бота через прокси.")
+                    connected = True
                 if not updates and cursor.next_update:
                     BotCursor.objects.filter(pk=cursor.pk).update(next_update=0)
                     cursor.next_update = 0
@@ -105,9 +119,11 @@ class Command(BaseCommand):
                     except TelegramError as error:
                         if error.status not in (400, 403):
                             raise
+                        self.stderr.write(f"Telegram отклонил ответ на обновление: HTTP {error.status}.")
                     next_update = update["update_id"] + 1
                     BotCursor.objects.filter(pk=cursor.pk).update(next_update=next_update)
                     cursor.next_update = next_update
             except (TelegramError, OperationalError) as error:
-                self.stderr.write(f"Ошибка опроса Telegram или базы: {type(error).__name__}. Повтор через 10 секунд.")
+                connected = False
+                self.stderr.write(f"{polling_error(error)} Повтор через 10 секунд.")
                 time.sleep(10)

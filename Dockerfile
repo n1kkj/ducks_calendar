@@ -10,7 +10,7 @@ COPY manage.py .
 COPY ducks ./ducks
 COPY calendar_app ./calendar_app
 RUN DJANGO_DEBUG=1 python manage.py collectstatic --noinput \
-    && useradd --uid 10001 --no-create-home calendar \
+    && useradd --uid 10001 --create-home calendar \
     && install -d -o calendar -g calendar /data \
     && touch /data/.keep \
     && chown calendar:calendar /data/.keep
