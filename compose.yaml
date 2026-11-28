@@ -1,3 +1,21 @@
+x-background: &background
+  image: ducks-calendar:local
+  pull_policy: never
+  restart: unless-stopped
+  profiles: [telegram]
+  env_file: .env
+  environment:
+    DJANGO_DATABASE_PATH: /data/db.sqlite3
+    TELEGRAM_PROXY_URL: ${TELEGRAM_PROXY_URL:-http://telegram-xray:10809}
+  volumes:
+    - calendar-data:/data
+  networks:
+    - default
+    - telegram-proxy
+  depends_on:
+    web:
+      condition: service_healthy
+
 services:
   web:
     image: ducks-calendar:local
@@ -6,6 +24,11 @@ services:
     env_file: .env
     environment:
       DJANGO_DATABASE_PATH: /data/db.sqlite3
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
     ports:
       - "127.0.0.1:${CALENDAR_PORT:-8001}:8000"
     volumes:
@@ -22,7 +45,45 @@ services:
       - default
       - telegram-proxy
 
+  bot:
+    <<: *background
+    command: ["python", "manage.py", "run_calendar_bot"]
+
+  worker:
+    <<: *background
+    command: ["celery", "-A", "ducks.celery:app", "worker", "--concurrency=1", "--loglevel=INFO"]
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  beat:
+    image: ducks-calendar:local
+    pull_policy: never
+    restart: unless-stopped
+    profiles: [telegram]
+    env_file: .env
+    command: ["celery", "-A", "ducks.celery:app", "beat", "--schedule=/data/celerybeat-schedule"]
+    volumes:
+      - beat-data:/data
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    profiles: [telegram]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+
 volumes:
+  beat-data:
+  redis-data:
   calendar-data:
 
 networks:

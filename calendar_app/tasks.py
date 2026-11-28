@@ -1,0 +1,23 @@
+from datetime import date
+
+from celery import shared_task
+from django.db import OperationalError
+from django.utils import timezone
+
+from ducks.telegram_api import TelegramClient, TelegramError
+
+from .reminders import send_reminders
+
+
+@shared_task(bind=True, max_retries=5, ignore_result=True)
+def deliver_reminders(self, scheduled_day: str | None = None) -> None:
+    today = timezone.localdate()
+    day = date.fromisoformat(scheduled_day) if scheduled_day else today
+    if day != today:
+        return
+    try:
+        send_reminders(TelegramClient.from_environment(), day)
+    except (TelegramError, OperationalError) as error:
+        raise self.retry(
+            exc=error, kwargs={"scheduled_day": day.isoformat()}, countdown=120,
+        ) from None

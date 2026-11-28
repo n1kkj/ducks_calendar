@@ -5,12 +5,14 @@ const element = id => document.getElementById(id);
 const dayDialog = element("day-dialog");
 const planForm = element("plan-form");
 const meetingForm = element("meeting-form");
+const editForm = element("edit-form");
+const overview = element("overview");
 const dayStatus = element("day-status");
 const calendarStatus = element("status");
 const shortDate = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", timeZone: "UTC" });
 const monthName = new Intl.DateTimeFormat("ru", { month: "long", timeZone: "UTC" });
-const monthSelect = element("month");
-const yearSelect = element("year");
+const monthButton = element("month");
+const yearButton = element("year");
 const markers = {
   holiday: "Праздник или перенос", vacation: "Отпуск", plan: "План",
   birthday: "День рождения", anniversary: "Годовщина", meeting: "Встреча",
@@ -19,6 +21,14 @@ let calendar;
 let selected;
 let loading = false;
 let saving = false;
+let level = "days";
+let browseYear;
+let edit;
+let suppressTapUntil = 0;
+const monthLabels = Array.from({length: 12}, (_, index) => {
+  const name = monthName.format(new Date(Date.UTC(2000, index, 1)));
+  return name[0].toUpperCase() + name.slice(1);
+});
 
 async function request(url, options = {}) {
   let response;
@@ -44,12 +54,20 @@ async function request(url, options = {}) {
   return data;
 }
 
-function addItem(list, title, detail = "", done = false) {
+function addItem(list, title, detail = "", editable = null) {
   const item = document.createElement("li");
   const name = document.createElement("strong");
   name.textContent = title;
-  if (done) name.className = "done";
-  item.append(name);
+  if (editable) {
+    const button = document.createElement("button");
+    button.className = "event-edit";
+    button.setAttribute("aria-label", `Редактировать · ${title}`);
+    button.append(name);
+    button.addEventListener("click", () => openEditor(editable));
+    item.append(button);
+  } else {
+    item.append(name);
+  }
   if (detail) {
     const paragraph = document.createElement("p");
     paragraph.textContent = detail;
@@ -68,20 +86,20 @@ function dayEvents(day) {
     if (vacation.start <= day.date && day.date <= vacation.end) {
       const range = [vacation.start, vacation.end].map(date => shortDate.format(new Date(date)));
       const detail = [range.join(" — "), vacation.note].filter(Boolean).join(" · ");
-      events.push(["vacation", `Отпуск · ${vacation.name}`, detail]);
+      events.push(["vacation", `Отпуск · ${vacation.name}`, detail, vacation.edit]);
     }
   }
   for (const plan of calendar.plans.filter(plan => plan.date === day.date)) {
-    events.push(["plan", plan.title, plan.details]);
+    events.push(["plan", plan.title, plan.details, plan.edit]);
   }
   for (const birthday of calendar.birthdays.filter(person => person.date === day.date)) {
-    events.push(["birthday", `День рождения · ${birthday.name}`]);
+    events.push(["birthday", `День рождения · ${birthday.name}`, "", birthday.edit]);
   }
   for (const anniversary of (calendar.anniversaries || []).filter(item => item.date === day.date)) {
-    events.push(["anniversary", anniversary.name]);
+    events.push(["anniversary", anniversary.name, "", anniversary.edit]);
   }
   for (const meeting of calendar.meetings.filter(meeting => meeting.date === day.date)) {
-    events.push(["meeting", `Встреча · ${meeting.place}`, [meeting.author, ...meeting.people].join(", ")]);
+    events.push(["meeting", `Встреча · ${meeting.place}`, [meeting.author, ...meeting.people].join(", "), meeting.edit]);
   }
   return events;
 }
@@ -89,16 +107,17 @@ function dayEvents(day) {
 function showDayEvents(day) {
   const list = element("agenda");
   list.replaceChildren();
-  for (const [, title, detail] of dayEvents(day)) addItem(list, title, detail);
+  for (const [, title, detail, editable] of dayEvents(day)) addItem(list, title, detail, editable);
   if (!list.children.length) addItem(list, "На этот день записей пока нет");
 }
 
 function showDayForm(form) {
   planForm.hidden = form !== planForm;
   meetingForm.hidden = form !== meetingForm;
+  editForm.hidden = form !== editForm;
   element("day-actions").hidden = Boolean(form);
   dayStatus.textContent = "";
-  if (form) form.querySelector("input").focus();
+  if (form) form.querySelector("input, textarea").focus();
 }
 
 function openDay(day) {
@@ -109,7 +128,7 @@ function openDay(day) {
   meetingForm.reset();
   showDayForm(null);
   element("add-meeting").hidden = selected > calendar.today || !element("people").querySelector("input");
-  dayDialog.showModal();
+  if (!dayDialog.open) dayDialog.showModal();
 }
 
 function renderCalendar() {
@@ -117,7 +136,7 @@ function renderCalendar() {
   const days = element("days");
   days.replaceChildren();
   const offset = (first.getUTCDay() + 6) % 7;
-  for (let index = 0; index < offset; index++) days.append(document.createElement("span"));
+  for (let index = 0; index < offset; index++) addBlankDay(days);
   for (const day of calendar.days) {
     const events = dayEvents(day);
     const button = document.createElement("button");
@@ -140,17 +159,11 @@ function renderCalendar() {
     button.setAttribute("aria-haspopup", "dialog");
     button.append(badges);
     button.addEventListener("click", () => {
-      if (!loading && !saving) openDay(day);
+      if (!loading && !saving && Date.now() >= suppressTapUntil) openDay(day);
     });
     days.append(button);
   }
-  const tasks = element("tasks");
-  tasks.replaceChildren();
-  for (const task of calendar.tasks) {
-    addItem(tasks, task.done ? `✓ ${task.title}` : task.title, task.details, task.done);
-  }
-  if (!tasks.children.length) addItem(tasks, "На этот месяц задач пока нет");
-
+  while (days.children.length < 42) addBlankDay(days);
   const people = element("people");
   people.replaceChildren();
   for (const person of calendar.members.filter(person => person.id !== calendar.member.id)) {
@@ -186,43 +199,124 @@ async function loadMonth(month = "") {
   calendarStatus.textContent = "";
   try {
     calendar = await request(month ? `/api/calendar/?month=${month}` : "/api/calendar/");
+    browseYear = Number(calendar.month.slice(0, 4));
     renderCalendar();
+    renderNavigation();
     element("app").hidden = false;
-    await renderReview(calendar.month.slice(0, 4));
+    await renderReview(calendar.month.slice(0, 4)).catch(error => {
+      calendarStatus.textContent = error.message;
+    });
+    return !element("app").hidden;
   } catch (error) {
     calendarStatus.textContent = error.message || "Не удалось загрузить календарь.";
+    return false;
   } finally {
     loading = false;
-    if (calendar) syncMonthSelectors();
+    if (calendar) renderNavigation();
     updateButtons();
   }
 }
 
-function syncMonthSelectors() {
-  const [year, month] = calendar.month.split("-");
-  const start = Math.max(1, Number(year) - 10);
-  const end = Math.min(9999, Number(year) + 10);
-  const years = [];
-  for (let number = start; number <= end; number++) {
-    years.push(new Option(String(number), String(number).padStart(4, "0")));
+function addBlankDay(grid) {
+  const blank = document.createElement("span");
+  blank.className = "day-blank";
+  blank.setAttribute("aria-hidden", "true");
+  grid.append(blank);
+}
+
+function changeLevel(nextLevel) {
+  if (loading || saving) return;
+  level = nextLevel;
+  renderNavigation();
+  updateButtons();
+}
+
+function showMonth(month) {
+  level = "days";
+  loadMonth(month);
+}
+
+function monthPreview(year, month) {
+  const first = new Date(`${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-01`);
+  const last = new Date(first);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  const offset = (first.getUTCDay() + 6) % 7;
+  const preview = document.createElement("span");
+  preview.className = "month-preview";
+  preview.setAttribute("aria-hidden", "true");
+  for (let index = 0; index < 42; index++) {
+    const cell = document.createElement("span");
+    const day = index - offset + 1;
+    if (day > 0 && day <= last.getUTCDate()) cell.textContent = day;
+    preview.append(cell);
   }
-  yearSelect.replaceChildren(...years);
-  yearSelect.value = year;
-  monthSelect.value = month;
+  return preview;
+}
+
+function renderNavigation() {
+  const [year, month] = calendar.month.split("-");
+  const isDays = level === "days";
+  const yearStart = Math.floor((browseYear - 1) / 12) * 12 + 1;
+  element("days").hidden = !isDays;
+  element("weekdays").hidden = !isDays;
+  element("calendar-actions").hidden = !isDays;
+  overview.hidden = isDays;
+  monthButton.hidden = !isDays;
+  monthButton.textContent = monthLabels[Number(month) - 1];
+  yearButton.textContent = level === "years" ? `${yearStart}–${Math.min(yearStart + 11, 9999)}` : browseYear;
+  if (isDays) return;
+  overview.replaceChildren();
+  const entries = level === "months" ? monthLabels : Array.from(
+    {length: Math.min(12, 10000 - yearStart)}, (_, index) => yearStart + index,
+  );
+  entries.forEach((label, index) => {
+    const button = document.createElement("button");
+    button.textContent = label;
+    if (level === "months") {
+      button.className = "month-tile";
+      button.append(monthPreview(browseYear, index + 1));
+    }
+    if (level === "months" ? Number(month) === index + 1 && Number(year) === browseYear : label === browseYear) {
+      button.setAttribute("aria-current", "true");
+    }
+    button.addEventListener("click", () => {
+      if (Date.now() < suppressTapUntil) return;
+      if (level === "months") {
+        showMonth(`${String(browseYear).padStart(4, "0")}-${String(index + 1).padStart(2, "0")}`);
+      } else {
+        browseYear = label;
+        changeLevel("months");
+      }
+    });
+    overview.append(button);
+  });
 }
 
 function updateButtons() {
   const busy = loading || saving;
-  element("prev").disabled = busy || !calendar || calendar.month === "0001-01";
-  element("next").disabled = busy || !calendar || calendar.month === "9999-12";
-  monthSelect.disabled = busy || !calendar;
-  yearSelect.disabled = busy || !calendar;
-  for (const form of [planForm, meetingForm]) {
+  const yearStart = Math.floor((browseYear - 1) / 12) * 12 + 1;
+  element("prev").disabled = busy || !calendar || (
+    level === "days" ? calendar.month === "0001-01" : (level === "years" ? yearStart : browseYear) <= 1
+  );
+  element("next").disabled = busy || !calendar || (
+    level === "days" ? calendar.month === "9999-12" : (level === "years" ? yearStart + 11 : browseYear) >= 9999
+  );
+  monthButton.disabled = busy || !calendar;
+  yearButton.disabled = busy || !calendar;
+  for (const form of [planForm, meetingForm, editForm]) {
     form.querySelector("button.primary").disabled = busy;
   }
 }
 
 function moveMonth(offset) {
+  if (level !== "days") {
+    browseYear = level === "years"
+      ? Math.floor((browseYear - 1) / 12) * 12 + 1 + offset * 12
+      : browseYear + offset;
+    renderNavigation();
+    updateButtons();
+    return;
+  }
   const date = new Date(`${calendar.month}-01`);
   date.setUTCMonth(date.getUTCMonth() + offset);
   loadMonth(date.toISOString().slice(0, 7));
@@ -230,14 +324,8 @@ function moveMonth(offset) {
 
 element("prev").addEventListener("click", () => moveMonth(-1));
 element("next").addEventListener("click", () => moveMonth(1));
-for (let index = 0; index < 12; index++) {
-  const name = monthName.format(new Date(Date.UTC(2000, index, 1)));
-  monthSelect.add(new Option(name[0].toUpperCase() + name.slice(1), String(index + 1).padStart(2, "0")));
-}
-for (const select of [monthSelect, yearSelect]) {
-  select.addEventListener("change", () => loadMonth(`${yearSelect.value}-${monthSelect.value}`));
-}
-element("open-tasks").addEventListener("click", () => element("tasks-dialog").showModal());
+monthButton.addEventListener("click", () => changeLevel("months"));
+yearButton.addEventListener("click", () => changeLevel(level === "years" ? "months" : "years"));
 element("open-review").addEventListener("click", () => element("review-dialog").showModal());
 element("add-plan").addEventListener("click", () => showDayForm(planForm));
 element("add-meeting").addEventListener("click", () => showDayForm(meetingForm));
@@ -249,11 +337,138 @@ for (const button of document.querySelectorAll("[data-cancel]")) {
   button.addEventListener("click", () => {
     const trigger = button.form === planForm ? "add-plan" : "add-meeting";
     showDayForm(null);
-    element(trigger).focus();
+    if (button.form === editForm) dayDialog.querySelector("[data-close]").focus();
+    else element(trigger).focus();
   });
 }
 dayDialog.addEventListener("close", () => {
   element("days").querySelector(`[data-date="${selected}"]`)?.focus();
+});
+
+for (const dialog of document.querySelectorAll("dialog")) {
+  let pressedOutside = false;
+  function outside(event) {
+    const {left, right, top, bottom} = dialog.getBoundingClientRect();
+    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+  }
+  dialog.addEventListener("pointerdown", event => { pressedOutside = outside(event); });
+  dialog.addEventListener("click", event => {
+    if (pressedOutside && outside(event)) dialog.close();
+    pressedOutside = false;
+  });
+}
+
+let pinchStart = 0;
+let pinchScale = 1;
+function touchDistance(touches) {
+  return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+}
+const calendarCard = element("app");
+calendarCard.addEventListener("touchstart", event => {
+  if (event.touches.length === 2 && (event.target.closest(".days") || event.target.closest(".overview"))) {
+    pinchStart = touchDistance(event.touches);
+    pinchScale = 1;
+  }
+}, {passive: true});
+calendarCard.addEventListener("touchmove", event => {
+  if (pinchStart && event.touches.length === 2) {
+    if (event.cancelable) event.preventDefault();
+    pinchScale = touchDistance(event.touches) / pinchStart;
+  }
+}, {passive: false});
+calendarCard.addEventListener("touchend", event => {
+  if (!pinchStart || event.touches.length >= 2) return;
+  pinchStart = 0;
+  suppressTapUntil = Date.now() + 350;
+  if (loading || saving) return;
+  if (pinchScale < .84 && level !== "years") changeLevel(level === "days" ? "months" : "years");
+  if (pinchScale > 1.18 && level === "years") changeLevel("months");
+  else if (pinchScale > 1.18 && level === "months") {
+    showMonth(`${String(browseYear).padStart(4, "0")}-${calendar.month.slice(5)}`);
+  }
+});
+calendarCard.addEventListener("touchcancel", () => { pinchStart = 0; });
+
+const EDIT_LABELS = {
+  date: ["Дата", "date"], title: ["Задача", "text", 200], details: ["Подробности", "textarea"],
+  name: ["Имя или название", "text", 120], month: ["Месяц", "number", 12], day: ["День", "number", 31],
+  birthday: ["Дата рождения", "date"], place: ["Место", "text", 160],
+  start: ["Начало", "date"], end: ["Конец", "date"], note: ["Комментарий", "text", 200],
+};
+
+function openEditor(item) {
+  if (saving || loading) return;
+  edit = item;
+  const fields = element("edit-fields");
+  fields.replaceChildren();
+  for (const [key, value] of Object.entries(item.fields)) {
+    if (key === "people") {
+      const group = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      legend.textContent = "С кем";
+      const people = document.createElement("div");
+      people.className = "people";
+      const options = new Map([...calendar.members, ...value].map(person => [person.id, person.name]));
+      for (const [id, name] of options) {
+        if (id === item.author) continue;
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.name = key;
+        input.value = id;
+        input.checked = value.some(person => person.id === id);
+        label.append(input, name);
+        people.append(label);
+      }
+      group.append(legend, people);
+      fields.append(group);
+      continue;
+    }
+    const [caption, type, limit] = EDIT_LABELS[key];
+    const label = document.createElement("label");
+    const input = document.createElement(type === "textarea" ? "textarea" : "input");
+    if (type !== "textarea") input.type = type;
+    input.name = key;
+    input.value = value ?? "";
+    input.required = !["details", "note"].includes(key);
+    if (type === "number") {
+      input.min = 1;
+      input.max = limit;
+    }
+    if (type === "text") input.maxLength = limit;
+    if (key === "date" && item.kind === "meeting") input.max = calendar.today;
+    label.append(caption, input);
+    fields.append(label);
+  }
+  showDayForm(editForm);
+}
+
+editForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (loading || saving) return;
+  const data = new FormData(editForm);
+  const day = data.get("date") || selected;
+  saving = true;
+  updateButtons();
+  dayStatus.textContent = "";
+  try {
+    await request(`/api/events/${edit.kind}/${edit.id}/`, {method: "POST", body: data});
+    const refreshed = await loadMonth(day.slice(0, 7));
+    if (dayDialog.open) {
+      const updatedDay = refreshed && calendar.days.find(item => item.date === day);
+      if (updatedDay) {
+        openDay(updatedDay);
+        dayDialog.querySelector("[data-close]").focus();
+      }
+      if (!updatedDay) showDayForm(null);
+      dayStatus.textContent = refreshed ? "Изменения сохранены." : "Изменения сохранены. Откройте день заново, чтобы обновить список.";
+    }
+  } catch (error) {
+    dayStatus.textContent = error.message;
+  } finally {
+    saving = false;
+    updateButtons();
+  }
 });
 
 function handleDayForm(form, url, collection, message) {

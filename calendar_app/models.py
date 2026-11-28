@@ -119,3 +119,31 @@ class Meeting(models.Model):
 
     def __str__(self) -> str:
         return f"{self.place} · {self.date}"
+
+
+class BotDraft(models.Model):
+    update_id = models.BigIntegerField(unique=True)
+    member = models.ForeignKey(Member, models.CASCADE)
+    date = models.DateField()
+    title = models.CharField(max_length=200)
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved = models.BooleanField(default=False)
+
+
+class BotCursor(models.Model):
+    next_update = models.BigIntegerField(default=0)
+
+
+class ReminderDelivery(models.Model):
+    telegram_id = models.PositiveBigIntegerField()
+    event_date = models.DateField()
+    days_before = models.PositiveSmallIntegerField()
+    event_key = models.CharField(max_length=80)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["telegram_id", "event_date", "days_before", "event_key"],
+                name="unique_reminder_delivery",
+            ),
+        ]

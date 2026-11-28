@@ -17,13 +17,14 @@ from django.views.decorators.http import require_GET, require_POST
 
 from .models import AnnualEvent, DayPlan, Meeting, Member, MonthTask, Vacation
 from .production import PRODUCTION_CALENDARS, production_day
+from .recurrence import annual_date
 from .telegram import verified_user_id
 
 
 def member_required(view: Callable) -> Callable:
     @never_cache
     @wraps(view)
-    def protected(request: HttpRequest) -> JsonResponse:
+    def protected(request: HttpRequest, **kwargs: object) -> JsonResponse:
         telegram_id = verified_user_id(request.headers.get("X-Telegram-Init-Data", ""))
         if telegram_id is None:
             return JsonResponse(
@@ -32,7 +33,7 @@ def member_required(view: Callable) -> Callable:
         member = Member.objects.filter(telegram_id=telegram_id, active=True).first()
         if member is None:
             return JsonResponse({"error": "Доступ есть только у участников календаря."}, status=403)
-        return view(request, member)
+        return view(request, member, **kwargs)
 
     return protected
 
@@ -48,15 +49,15 @@ def app(request: HttpRequest) -> HttpResponse:
     return response
 
 
-def annual_date(month: int, day: int, year: int) -> date:
-    return date(year, month, min(day, monthrange(year, month)[1]))
-
-
 def meeting_item(meeting: Meeting) -> dict:
-    people = [person.name for person in meeting.people.all() if person.pk != meeting.author_id]
+    attendees = [person for person in meeting.people.all() if person.pk != meeting.author_id]
     return {
         "id": meeting.pk, "date": meeting.date, "place": meeting.place,
-        "author": meeting.author.name, "people": people,
+        "author": meeting.author.name, "people": [person.name for person in attendees],
+        "edit": {"kind": "meeting", "id": meeting.pk, "fields": {
+            "date": meeting.date, "place": meeting.place,
+            "people": [{"id": person.pk, "name": person.name} for person in attendees],
+        }, "author": meeting.author_id},
     }
 
 
@@ -84,12 +85,20 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
     for person in members:
         if person.birthday and person.birthday.month == first.month:
             day = annual_date(person.birthday.month, person.birthday.day, first.year)
-            birthdays[person.name, day] = {"name": person.name, "date": day}
+            birthdays[person.name, day] = {
+                "name": person.name, "date": day, "edit": {
+                    "kind": "member-birthday", "id": person.pk, "fields": {"birthday": person.birthday},
+                },
+            }
 
     anniversaries = []
     for event in AnnualEvent.objects.filter(month=first.month):
         day = annual_date(event.month, event.day, first.year)
-        item = {"name": event.name, "date": day}
+        item = {"name": event.name, "date": day, "edit": {
+            "kind": "annual", "id": event.pk, "fields": {
+                "name": event.name, "month": event.month, "day": event.day,
+            },
+        }}
         if event.kind == AnnualEvent.Kind.BIRTHDAY:
             birthdays[event.name, day] = item
         elif event.kind == AnnualEvent.Kind.ANNIVERSARY:
@@ -108,12 +117,13 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
         },
         "days": days,
         "vacations": [
-            {"name": item.member.name, "start": item.start, "end": item.end, "note": item.note}
+            {"name": item.member.name, "start": item.start, "end": item.end, "note": item.note,
+             "edit": {"kind": "vacation", "id": item.pk, "fields": {
+                 "start": item.start, "end": item.end, "note": item.note,
+             }}}
             for item in vacations
         ],
-        "plans": list(DayPlan.objects.filter(date__range=(first, last)).values(
-            "date", "title", "details",
-        )),
+        "plans": [plan_item(item) for item in DayPlan.objects.filter(date__range=(first, last))],
         "tasks": list(MonthTask.objects.filter(month=first).values("title", "details", "done")),
         "birthdays": list(birthdays.values()),
         "anniversaries": anniversaries,
@@ -126,9 +136,12 @@ class MeetingForm(forms.ModelForm):
         model = Meeting
         fields = ("date", "place", "people")
 
-    def __init__(self, data: object, member: Member) -> None:
-        super().__init__(data=data)
-        self.fields["people"].queryset = Member.objects.filter(active=True).exclude(pk=member.pk)
+    def __init__(self, data: object, member: Member, instance: Meeting | None = None) -> None:
+        super().__init__(data=data, instance=instance)
+        people = Member.objects.filter(active=True)
+        if instance is not None:
+            people = people | instance.people.all()
+        self.fields["people"].queryset = people.exclude(pk=member.pk).distinct()
 
     def clean_place(self) -> str:
         return " ".join(self.cleaned_data["place"].split())
@@ -150,10 +163,7 @@ def create_plan(request: HttpRequest, member: Member) -> JsonResponse:
             {"error": "Проверьте данные задачи.", "fields": form.errors.get_json_data()},
             status=400,
         )
-    plan = form.save()
-    return JsonResponse({
-        "date": plan.date, "title": plan.title, "details": plan.details,
-    }, status=201)
+    return JsonResponse(plan_item(form.save()), status=201)
 
 
 # Авторизация API использует подписанный заголовок, независимый от cookies.
@@ -173,6 +183,45 @@ def create_meeting(request: HttpRequest, member: Member) -> JsonResponse:
     meeting.save()
     form.save_m2m()
     return JsonResponse(meeting_item(meeting), status=201)
+
+
+def plan_item(plan: DayPlan) -> dict:
+    fields = {"date": plan.date, "title": plan.title, "details": plan.details}
+    return {**fields, "edit": {"kind": "plan", "id": plan.pk, "fields": fields}}
+
+
+EDIT_FIELDS = {
+    "plan": (DayPlan, ("date", "title", "details")),
+    "annual": (AnnualEvent, ("name", "month", "day")),
+    "vacation": (Vacation, ("start", "end", "note")),
+    "member-birthday": (Member, ("birthday",)),
+    "meeting": (Meeting, ("date", "place", "people")),
+}
+
+
+@csrf_exempt
+@require_POST
+@member_required
+@transaction.atomic
+def update_event(request: HttpRequest, member: Member, kind: str, pk: int) -> JsonResponse:
+    if kind not in EDIT_FIELDS or not 1 <= pk < 2**63:
+        return JsonResponse({"error": "Запись не найдена."}, status=404)
+    model, fields = EDIT_FIELDS[kind]
+    instance = model.objects.filter(pk=pk).first()
+    if instance is None or (kind == "member-birthday" and not instance.active):
+        return JsonResponse({"error": "Запись не найдена."}, status=404)
+    if kind == "meeting":
+        form = MeetingForm(request.POST, instance.author, instance)
+    else:
+        form_class = forms.modelform_factory(model, fields=fields)
+        form = form_class(request.POST, instance=instance)
+    if not form.is_valid():
+        return JsonResponse(
+            {"error": "Проверьте данные события.", "fields": form.errors.get_json_data()},
+            status=400,
+        )
+    form.save()
+    return JsonResponse({"saved": True})
 
 
 @require_GET

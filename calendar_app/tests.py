@@ -3,13 +3,15 @@ import hmac
 import json
 import time
 from datetime import date
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, override_settings
 
-from .models import AnnualEvent, DayPlan, Meeting, Member, MonthTask, Vacation
+from .management.commands.run_calendar_bot import handle_update, parse_event
+from .models import AnnualEvent, BotDraft, DayPlan, Meeting, Member, MonthTask, ReminderDelivery, Vacation
+from .reminders import send_reminders
 
 TOKEN = "local-test-token"
 
@@ -72,16 +74,20 @@ class CalendarTests(TestCase):
         self.assertEqual(data["days"][0]["production"]["kind"], "holiday")
         self.assertEqual(data["days"][8]["production"]["kind"], "transfer")
         self.assertEqual(data["days"][9]["production"]["kind"], "weekend")
-        self.assertEqual(data["plans"], [{"date": "2026-01-09", "title": "Кино", "details": ""}])
+        self.assertEqual([plan["edit"]["fields"] for plan in data["plans"]],
+                         [{"date": "2026-01-09", "title": "Кино", "details": ""}])
         self.assertEqual(data["tasks"][0]["title"], "Список подарков")
-        self.assertIn({"name": "Борис", "date": "2026-01-09"}, data["birthdays"])
+        self.assertIn(("Борис", "2026-01-09"),
+                      [(item["name"], item["date"]) for item in data["birthdays"]])
         self.assertEqual(self.client.get(
             "/api/calendar/?month=2026-13", headers=self.headers,
         ).status_code, 400)
         february = self.client.get("/api/calendar/?month=2026-02", headers=self.headers).json()
-        self.assertIn({"name": "Алиса", "date": "2026-02-28"}, february["birthdays"])
+        self.assertIn(("Алиса", "2026-02-28"),
+                      [(item["name"], item["date"]) for item in february["birthdays"]])
         leap_year = self.client.get("/api/calendar/?month=2028-02", headers=self.headers).json()
-        self.assertIn({"name": "Алиса", "date": "2028-02-29"}, leap_year["birthdays"])
+        self.assertIn(("Алиса", "2028-02-29"),
+                      [(item["name"], item["date"]) for item in leap_year["birthdays"]])
         self.assertFalse(leap_year["production"]["available"])
 
     def test_seeded_annual_events(self) -> None:
@@ -90,12 +96,16 @@ class CalendarTests(TestCase):
         for year in (2026, 2027):
             with self.subTest(year=year):
                 june = self.client.get(f"/api/calendar/?month={year}-06", headers=self.headers).json()
-                self.assertIn({
-                    "name": "Татьяна (Мама Даши)", "date": f"{year}-06-04",
-                }, june["birthdays"])
+                self.assertIn(
+                    ("Татьяна (Мама Даши)", f"{year}-06-04"),
+                    [(item["name"], item["date"]) for item in june["birthdays"]],
+                )
                 self.assertNotIn("Татьяна (Мама Даши)", [member["name"] for member in june["members"]])
                 may = self.client.get(f"/api/calendar/?month={year}-05", headers=self.headers).json()
-                self.assertEqual(may["anniversaries"], [{"name": "Годовщина", "date": f"{year}-05-05"}])
+                self.assertEqual(
+                    [(item["name"], item["date"]) for item in may["anniversaries"]],
+                    [("Годовщина", f"{year}-05-05")],
+                )
                 self.assertNotIn("Годовщина", [birthday["name"] for birthday in may["birthdays"]])
 
     def test_meeting_and_year_review(self) -> None:
@@ -139,9 +149,9 @@ class CalendarTests(TestCase):
         ).status_code, 400)
         response = client.post(url, payload, headers=self.headers)
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json(), payload)
+        self.assertEqual(response.json()["edit"]["fields"], payload)
         month = client.get("/api/calendar/?month=2026-12", headers=self.headers).json()
-        self.assertEqual(month["plans"], [payload])
+        self.assertEqual([plan["edit"]["fields"] for plan in month["plans"]], [payload])
         self.assertFalse(month["tasks"])
 
     def test_superuser_admin_and_app_shell(self) -> None:
@@ -180,3 +190,73 @@ class CalendarTests(TestCase):
                     self.assertEqual(response.status_code, 302)
                     self.assertEqual(model.objects.count(), count + 1)
         self.assertEqual(client.get("/api/calendar/").status_code, 401)
+
+
+    def test_edit_shared_event_and_validate_access(self) -> None:
+        plan = DayPlan.objects.create(date="2026-04-12", title="Кино")
+        url = f"/api/events/plan/{plan.pk}/"
+        payload = {"date": "2026-04-15", "title": "Театр", "details": ""}
+        self.assertEqual(self.client.post(url, payload).status_code, 401)
+        self.assertEqual(self.client.post(
+            url, payload, HTTP_X_TELEGRAM_INIT_DATA=signed_data(103),
+        ).status_code, 403)
+        self.assertEqual(self.client.post(url, payload, headers=self.headers).status_code, 200)
+        plan.refresh_from_db()
+        self.assertEqual(plan.date, date(2026, 4, 15))
+        self.assertEqual(plan.title, "Театр")
+        annual = AnnualEvent.objects.get(kind=AnnualEvent.Kind.ANNIVERSARY)
+        response = self.client.post(
+            f"/api/events/annual/{annual.pk}/",
+            {"name": "Годовщина", "month": 2, "day": 30}, headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 400)
+        meeting = Meeting.objects.create(date="2026-01-02", place="Парк", author=self.alice)
+        meeting.people.add(self.bob)
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 31)):
+            response = self.client.post(
+                f"/api/events/meeting/{meeting.pk}/",
+                {"date": "2026-01-02", "place": "Музей", "people": self.bob.pk},
+                HTTP_X_TELEGRAM_INIT_DATA=signed_data(102),
+            )
+        self.assertEqual(response.status_code, 200)
+        meeting.refresh_from_db()
+        self.assertEqual(meeting.author, self.alice)
+        self.assertEqual(meeting.place, "Музей")
+
+    def test_bot_confirmation_and_correction(self) -> None:
+        telegram = Mock()
+        chat = {"id": 101, "type": "private"}
+        message = {"chat": chat, "from": {"id": 101}, "text": "15.12.2026 - В театр"}
+        handle_update(telegram, {"update_id": 1, "message": message})
+        draft = BotDraft.objects.get()
+        self.assertIn("В театр", telegram.send.call_args.args[1])
+        self.assertFalse(DayPlan.objects.exists())
+        callback = {"id": "one", "message": {"chat": chat}, "from": {"id": 101}}
+        handle_update(telegram, {"callback_query": {**callback, "data": f"edit:{draft.pk}"}})
+        handle_update(telegram, {"callback_query": {**callback, "data": f"save:{draft.pk}"}})
+        self.assertFalse(DayPlan.objects.exists())
+        handle_update(telegram, {"update_id": 2, "message": {**message, "text": "2026-12-16 — Кино"}})
+        draft = BotDraft.objects.get(update_id=2)
+        confirmation = {"callback_query": {**callback, "data": f"save:{draft.pk}"}}
+        other_chat = {"id": 102, "type": "private"}
+        handle_update(telegram, {"callback_query": {
+            **confirmation["callback_query"], "from": {"id": 102}, "message": {"chat": other_chat},
+        }})
+        self.assertFalse(DayPlan.objects.exists())
+        handle_update(telegram, confirmation)
+        handle_update(telegram, confirmation)
+        self.assertEqual(list(DayPlan.objects.values_list("date", "title")), [(date(2026, 12, 16), "Кино")])
+        self.assertIsNone(parse_event("30.02.2026 - Ошибка"))
+        self.assertIsNone(parse_event("01.03.2026 -   "))
+
+    def test_reminder_offsets_and_no_duplicate_delivery(self) -> None:
+        telegram = Mock()
+        today = date(2026, 6, 12)
+        for day, title in [(12, "Пятница"), (13, "Суббота"), (19, "Следующая пятница")]:
+            DayPlan.objects.create(date=date(2026, 6, day), title=title)
+        send_reminders(telegram, today)
+        send_reminders(telegram, today)
+        self.assertEqual(telegram.send.call_count, 6)
+        self.assertEqual(set(ReminderDelivery.objects.values_list("days_before", flat=True)), {0, 1, 7})
+        self.assertEqual(set(ReminderDelivery.objects.values_list("telegram_id", flat=True)), {101, 102})
+        self.assertNotIn("День России", " ".join(call.args[1] for call in telegram.send.call_args_list))

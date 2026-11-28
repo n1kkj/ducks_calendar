@@ -16,17 +16,17 @@
       <div class="month-header">
         <button id="prev" class="arrow" aria-label="Предыдущий месяц">‹</button>
         <div class="month-selectors">
-          <select id="month" aria-label="Месяц"></select>
-          <select id="year" aria-label="Год"></select>
+          <button id="month" class="view-choice" aria-label="Выбрать месяц"></button>
+          <button id="year" class="view-choice" aria-label="Выбрать год"></button>
         </div>
         <button id="next" class="arrow" aria-label="Следующий месяц">›</button>
       </div>
-      <div class="weekdays" aria-hidden="true">
+      <div class="weekdays" id="weekdays" aria-hidden="true">
         <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
       </div>
       <div id="days" class="days"></div>
-      <footer class="actions">
-        <button id="open-tasks" class="secondary" aria-haspopup="dialog">Задачи месяца</button>
+      <div id="overview" class="overview" hidden></div>
+      <footer class="actions" id="calendar-actions">
         <button id="open-review" class="secondary" aria-haspopup="dialog" hidden>Итоги года</button>
       </footer>
     </section>
@@ -62,14 +62,13 @@
         <button type="button" class="secondary" data-cancel>Отмена</button>
       </div>
     </form>
-  </dialog>
-
-  <dialog id="tasks-dialog" aria-labelledby="tasks-heading">
-    <div class="dialog-header">
-      <h2 id="tasks-heading">Задачи месяца</h2>
-      <button type="button" class="close secondary" aria-label="Закрыть" data-close autofocus>×</button>
-    </div>
-    <ul id="tasks" class="items"></ul>
+    <form id="edit-form" hidden>
+      <div id="edit-fields"></div>
+      <div class="actions">
+        <button class="primary">Сохранить изменения</button>
+        <button type="button" class="secondary" data-cancel>Отмена</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="review-dialog" aria-labelledby="review-heading">
