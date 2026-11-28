@@ -369,6 +369,43 @@ element("next").addEventListener("click", () => moveMonth(1));
 monthButton.addEventListener("click", () => changeLevel("months"));
 yearButton.addEventListener("click", () => changeLevel(level === "years" ? "months" : "years"));
 element("open-review").addEventListener("click", () => element("review-dialog").showModal());
+const statsDialog = element("meeting-stats-dialog");
+const statsPerson = element("meeting-stats-person");
+const statsCount = element("meeting-stats-count");
+const statsList = element("meeting-stats-list");
+let statsMeetings = [];
+let statsRequest = 0;
+
+function renderMeetingStats() {
+  const meetings = statsPerson.value
+    ? statsMeetings.filter(meeting => meeting.attendees.includes(statsPerson.value)) : statsMeetings;
+  statsCount.textContent = statsPerson.value ? `Встреч: ${meetings.length}` : "";
+  statsList.replaceChildren();
+  for (const meeting of meetings) {
+    addItem(statsList, meeting.title, shortDate.format(new Date(meeting.date)));
+  }
+  if (!meetings.length) addItem(statsList, "Встреч пока нет.");
+}
+
+statsPerson.addEventListener("change", renderMeetingStats);
+element("open-meeting-stats").addEventListener("click", async () => {
+  const generation = ++statsRequest;
+  statsPerson.replaceChildren(new Option("Все люди", ""));
+  statsPerson.disabled = true;
+  statsCount.textContent = "Загружаем встречи…";
+  statsList.replaceChildren();
+  statsDialog.showModal();
+  try {
+    const data = await request("/api/meeting-stats/2027/");
+    if (generation !== statsRequest) return;
+    statsMeetings = data.meetings;
+    for (const person of data.people) statsPerson.add(new Option(person.name, person.id));
+    statsPerson.disabled = false;
+    renderMeetingStats();
+  } catch (error) {
+    if (generation === statsRequest) statsCount.textContent = error.message;
+  }
+});
 element("add-plan").addEventListener("click", () => showDayForm(planForm));
 element("add-meeting").addEventListener("click", () => showDayForm(meetingForm));
 

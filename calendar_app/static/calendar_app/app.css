@@ -27,7 +27,7 @@ main {
 h2, h3, p { margin: 0 0 .65rem; }
 h2 { font-size: 1.25rem; }
 h3 { font-size: 1rem; }
-#status:empty, #day-status:empty, footer:has(> button[hidden]) { display: none; }
+#status:empty, #day-status:empty { display: none; }
 .month-header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -164,4 +164,20 @@ fieldset { margin: 0; border: 1px solid var(--line); border-radius: .55rem; }
   background: var(--raised);
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+
+.meeting-stats-panel {
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+  overflow: hidden;
+}
+.meeting-stats-panel select { width: 100%; min-height: 2.75rem; flex-shrink: 0; }
+.meeting-stats-panel p { margin: 0; }
+#meeting-stats-count:empty { display: none; }
+#meeting-stats-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
 }

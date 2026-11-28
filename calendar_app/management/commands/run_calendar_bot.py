@@ -9,7 +9,15 @@ from django.utils import timezone
 from calendar_app.models import BotCursor, BotDraft, DayPlan, Member
 from ducks.telegram_api import TelegramClient, TelegramError
 
-FORMAT = "Отправьте «ДД.ММ.ГГГГ - событие», например «15.12.2026 - В театр». Можно указать дату в виде ГГГГ-ММ-ДД."
+FORMAT = "Отправьте «число месяц - событие», например «28 ноября - днд». Без года выберу ближайшую такую дату."
+MONTHS = {
+    "январь": 1, "января": 1, "февраль": 2, "февраля": 2,
+    "март": 3, "марта": 3, "апрель": 4, "апреля": 4,
+    "май": 5, "мая": 5, "июнь": 6, "июня": 6,
+    "июль": 7, "июля": 7, "август": 8, "августа": 8,
+    "сентябрь": 9, "сентября": 9, "октябрь": 10, "октября": 10,
+    "ноябрь": 11, "ноября": 11, "декабрь": 12, "декабря": 12,
+}
 
 
 def polling_error(error: TelegramError | OperationalError) -> str:
@@ -23,18 +31,38 @@ def polling_error(error: TelegramError | OperationalError) -> str:
 
 
 def parse_event(text: str) -> tuple | None:
-    match = re.fullmatch(r"\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})\s*[-–—]\s*(.+?)\s*", text)
+    match = re.fullmatch(
+        r"\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+[а-яё]+)\s*[-–—]\s*(.+?)\s*",
+        text, re.IGNORECASE,
+    )
     if not match or not match[2].strip() or len(match[2].strip()) > 200:
         return None
     try:
-        if "." in match[1]:
+        if "-" in match[1]:
+            when = date.fromisoformat(match[1])
+        elif "." in match[1]:
             day, month, year = map(int, match[1].split("."))
             when = date(year, month, day)
         else:
-            when = date.fromisoformat(match[1])
-    except ValueError:
+            day_text, month_text = match[1].casefold().split()
+            today = timezone.localdate()
+            month = MONTHS[month_text]
+            anchor = date(2000, month, int(day_text))
+            when = next_date(anchor, today)
+    except (KeyError, ValueError):
         return None
     return when, match[2].strip()
+
+
+def next_date(anchor: date, today: date) -> date:
+    for year in range(today.year, min(today.year + 9, 10000)):
+        try:
+            day = anchor.replace(year=year)
+        except ValueError:
+            continue
+        if day >= today:
+            return day
+    raise ValueError("Следующая дата недоступна.")
 
 
 def prompt_for_event(client: TelegramClient, member: Member, update_id: int, text: str) -> None:

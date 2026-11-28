@@ -11,4 +11,5 @@ urlpatterns = [
     path("api/meetings/", views.create_meeting, name="create-meeting"),
     path("api/events/<str:kind>/<int:pk>/", views.update_event, name="update-event"),
     path("api/review/", views.year_review, name="year-review"),
+    path("api/meeting-stats/2027/", views.meeting_stats_2027, name="meeting-stats-2027"),
 ]

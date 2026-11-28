@@ -27,6 +27,7 @@
       <div id="days" class="days"></div>
       <div id="overview" class="overview" hidden></div>
       <footer class="actions" id="calendar-actions">
+        <button id="open-meeting-stats" class="secondary" aria-haspopup="dialog">Статистика встреч 2027</button>
         <button id="open-review" class="secondary" aria-haspopup="dialog" hidden>Итоги года</button>
       </footer>
     </section>
@@ -87,6 +88,20 @@
         <div><h3>Места</h3><ul id="places" class="items"></ul></div>
         <div><h3>Люди</h3><ul id="review-people" class="items"></ul></div>
       </div>
+    </div>
+  </dialog>
+  <dialog id="meeting-stats-dialog" aria-labelledby="meeting-stats-heading">
+    <div class="dialog-shade" aria-hidden="true"></div>
+    <div class="dialog-panel meeting-stats-panel">
+      <div class="dialog-header">
+        <h2 id="meeting-stats-heading">Встречи за 2027 год</h2>
+        <button type="button" class="close secondary" aria-label="Закрыть" data-close autofocus>×</button>
+      </div>
+      <select id="meeting-stats-person" aria-label="Выбрать человека" disabled>
+        <option value="">Все люди</option>
+      </select>
+      <p id="meeting-stats-count" role="status"></p>
+      <ul id="meeting-stats-list" class="items"></ul>
     </div>
   </dialog>
 </body>

@@ -268,3 +268,32 @@ def year_review(request: HttpRequest, member: Member) -> JsonResponse:
         "places": [{"name": place_names[key], "count": count} for key, count in places.most_common()],
         "people": [{"name": person_names[key], "count": count} for key, count in people.most_common()],
     })
+
+
+@require_GET
+@member_required
+def meeting_stats_2027(request: HttpRequest, member: Member) -> JsonResponse:
+    start, end = date(2027, 1, 1), date(2027, 12, 31)
+    people = {
+        ("member", person.pk): person.name for person in Member.objects.filter(active=True)
+    }
+    for guest in AnnualEvent.objects.filter(kind=AnnualEvent.Kind.BIRTHDAY):
+        key = ("member", guest.member_id) if guest.member_id else ("guest", guest.pk)
+        people.setdefault(key, guest.name)
+    meetings = Meeting.objects.filter(date__range=(start, end)).select_related("author")
+    rows = []
+    for meeting in meetings.prefetch_related("people", "guests").order_by("date", "id"):
+        attendees = meeting.attendees()
+        for key, name in attendees.items():
+            people.setdefault(key, name)
+        rows.append({
+            "title": meeting.label, "date": meeting.date,
+            "attendees": [f"{kind}:{pk}" for kind, pk in attendees],
+        })
+    return JsonResponse({
+        "people": [
+            {"id": f"{kind}:{pk}", "name": name}
+            for (kind, pk), name in sorted(people.items(), key=lambda entry: (entry[1].casefold(), entry[0]))
+        ],
+        "meetings": rows,
+    })

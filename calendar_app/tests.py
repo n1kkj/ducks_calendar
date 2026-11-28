@@ -327,3 +327,36 @@ class CalendarTests(TestCase):
             self.assertEqual(review["total"], 1)
             self.assertEqual(review["places"], [])
             self.assertIn({"name": guest.name, "count": 1}, review["people"])
+
+    def test_bot_accepts_month_as_word_and_confirms_resolved_date(self) -> None:
+        telegram = Mock()
+        message = {"chat": {"id": 101, "type": "private"}, "from": {"id": 101}}
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 11, 28)):
+            handle_update(telegram, {"update_id": 3, "message": {**message, "text": "28 НОЯБРЯ — днд"}})
+            self.assertEqual(BotDraft.objects.get(update_id=3).date, date(2026, 11, 28))
+            self.assertIn("28.11.2026", telegram.send.call_args.args[1])
+            self.assertEqual(parse_event("1 января - План"), (date(2027, 1, 1), "План"))
+            self.assertEqual(parse_event("29 февраля - План"), (date(2028, 2, 29), "План"))
+            self.assertIsNone(parse_event("31 ноября - План"))
+
+    def test_meeting_stats_2027_returns_full_year_sorted_and_attendees(self) -> None:
+        guest = AnnualEvent.objects.get(name="Татьяна (Мама Даши)")
+        last = Meeting.objects.create(date="2027-12-31", title="Ужин", author=self.bob)
+        first = Meeting.objects.create(date="2027-01-01", title="Кино", author=self.alice)
+        first.guests.add(guest)
+        first.people.add(self.bob)
+        Meeting.objects.create(date="2026-12-31", title="Вне периода", author=self.alice)
+        Meeting.objects.create(date="2028-01-01", title="Вне периода", author=self.alice)
+        url = "/api/meeting-stats/2027/"
+        self.assertEqual(self.client.get(url).status_code, 401)
+        response = self.client.get(url, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual([(item["title"], item["date"]) for item in data["meetings"]], [
+            (first.title, "2027-01-01"), (last.title, "2027-12-31"),
+        ])
+        guest_key = f"guest:{guest.pk}"
+        self.assertIn({"id": guest_key, "name": guest.name}, data["people"])
+        self.assertIn(guest_key, data["meetings"][0]["attendees"])
+        self.assertIn(f"member:{self.bob.pk}", data["meetings"][0]["attendees"])
+        self.assertNotIn(guest_key, data["meetings"][1]["attendees"])
