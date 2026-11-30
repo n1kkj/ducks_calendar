@@ -390,3 +390,40 @@ class CalendarTests(TestCase):
         self.assertIn("anniversary", days["2026-05-05"])
         self.assertIn("birthday", days["2026-06-04"])
         self.assertIn("off", days["2026-12-31"])
+
+    def test_complete_reopen_and_delete_shared_events(self) -> None:
+        plan = DayPlan.objects.create(date="2026-11-30", title="Кино")
+        meeting = Meeting.objects.create(date="2026-11-30", title="Ужин", author=self.bob)
+        url = f"/api/events/plan/{plan.pk}/"
+        payload = {"date": "2026-11-30", "title": "Кино", "details": ""}
+        self.assertEqual(self.client.delete(url).status_code, 401)
+        self.assertEqual(self.client.delete(
+            url, HTTP_X_TELEGRAM_INIT_DATA=signed_data(103),
+        ).status_code, 403)
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 11, 30)):
+            self.assertEqual(self.client.post(url, {**payload, "done": "true"}, headers=self.headers).status_code, 200)
+            self.assertEqual(self.client.post(url, payload, headers=self.headers).status_code, 200)
+            month = self.client.get("/api/calendar/", headers=self.headers).json()
+            self.assertTrue(month["plans"][0]["done"])
+            self.assertNotIn("Кино", [item["title"] for item in month["upcoming"]])
+            self.assertEqual(self.client.post(url, {**payload, "done": "false"}, headers=self.headers).status_code, 200)
+            plan.refresh_from_db()
+            self.assertFalse(plan.done)
+            completion_url = f"/api/plans/{plan.pk}/completion/"
+            self.assertEqual(self.client.post(completion_url, {"done": "true"}).status_code, 401)
+            self.assertEqual(self.client.post(completion_url, {}, headers=self.headers).status_code, 400)
+            for value, expected in (("true", True), ("false", False)):
+                response = self.client.post(completion_url, {"done": value}, headers=self.headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"done": expected})
+                plan.refresh_from_db()
+                self.assertEqual(plan.done, expected)
+                self.assertEqual(plan.title, "Кино")
+        annual = AnnualEvent.objects.first()
+        self.assertEqual(self.client.delete(
+            f"/api/events/annual/{annual.pk}/", headers=self.headers,
+        ).status_code, 405)
+        self.assertEqual(self.client.delete(url, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/events/meeting/{meeting.pk}/", headers=self.headers).status_code, 200)
+        self.assertFalse(DayPlan.objects.filter(pk=plan.pk).exists())
+        self.assertFalse(Meeting.objects.filter(pk=meeting.pk).exists())

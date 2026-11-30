@@ -76,9 +76,20 @@
       </form>
       <form id="edit-form" hidden>
         <div id="edit-fields"></div>
+        <label id="edit-done-option" class="done-option" hidden>
+          <input id="edit-done" type="checkbox"> Выполнено
+        </label>
         <div class="actions">
           <button class="primary">Сохранить изменения</button>
           <button type="button" class="secondary" data-cancel>Отмена</button>
+          <button id="delete-event" type="button" class="secondary danger" hidden>Удалить</button>
+        </div>
+        <div id="delete-confirmation" hidden>
+          <p>Удалить запись из общего календаря?</p>
+          <div class="actions">
+            <button id="confirm-delete" type="button" class="secondary danger">Удалить запись</button>
+            <button id="cancel-delete" type="button" class="secondary">Отмена</button>
+          </div>
         </div>
       </form>
     </div>

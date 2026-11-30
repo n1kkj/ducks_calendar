@@ -75,6 +75,7 @@ function addItem(list, title, detail = "", editable = null) {
     item.append(paragraph);
   }
   list.append(item);
+  return item;
 }
 
 function dayEvents(day) {
@@ -91,7 +92,8 @@ function dayEvents(day) {
     }
   }
   for (const plan of calendar.plans.filter(plan => plan.date === day.date)) {
-    events.push(["plan", plan.title, plan.details, plan.edit]);
+    const detail = [plan.done ? "Выполнено" : "", plan.details].filter(Boolean).join("\n");
+    events.push(["plan", plan.title, detail, plan.edit]);
   }
   for (const birthday of calendar.birthdays.filter(person => person.date === day.date)) {
     events.push(["birthday", `День рождения · ${birthday.name}`, "", birthday.edit]);
@@ -108,8 +110,46 @@ function dayEvents(day) {
 function showDayEvents(day) {
   const list = element("agenda");
   list.replaceChildren();
-  for (const [, title, detail, editable] of dayEvents(day)) addItem(list, title, detail, editable);
+  for (const [, title, detail, editable] of dayEvents(day)) {
+    const item = addItem(list, title, detail, editable);
+    if (editable?.kind !== "plan") continue;
+    item.classList.add("plan-row");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary plan-toggle";
+    button.dataset.planId = editable.id;
+    button.textContent = editable.done ? "Вернуть" : "Готово";
+    button.setAttribute("aria-label", `${button.textContent} · ${title}`);
+    button.addEventListener("click", () => togglePlanCompletion(editable, button, day.date));
+    item.append(button);
+  }
   if (!list.children.length) addItem(list, "На этот день записей пока нет");
+}
+
+async function togglePlanCompletion(plan, button, date) {
+  if (saving || loading) return;
+  saving = true;
+  button.disabled = true;
+  updateButtons();
+  dayStatus.textContent = "";
+  const body = new FormData();
+  body.set("done", String(!plan.done));
+  try {
+    const result = await request(`/api/plans/${plan.id}/completion/`, {method: "POST", body});
+    const current = calendar.plans.find(item => item.edit.id === plan.id);
+    current.done = current.edit.done = result.done;
+    await loadMonth(calendar.month);
+    if (dayDialog.open && selected === date) {
+      showDayEvents(calendar.days.find(day => day.date === date));
+      element("agenda").querySelector(`[data-plan-id="${plan.id}"]`)?.focus();
+    }
+  } catch (error) {
+    dayStatus.textContent = error.message;
+  } finally {
+    saving = false;
+    button.disabled = false;
+    updateButtons();
+  }
 }
 
 function showDayForm(form) {
@@ -151,13 +191,14 @@ function renderCalendar() {
     const badges = document.createElement("span");
     badges.className = "marks";
     badges.setAttribute("aria-hidden", "true");
-    const kinds = [...new Set(events.map(event => event[0]).filter(Boolean))];
-    for (const kind of kinds) {
+    const kinds = events.map(event => event[0]).filter(Boolean);
+    for (const kind of kinds.slice(0, 10)) {
       const badge = document.createElement("span");
       badge.className = kind;
       badges.append(badge);
     }
-    button.setAttribute("aria-label", [dateLabel, ...kinds.map(kind => markers[kind])].join(", "));
+    const eventLabels = [...new Set(kinds)].map(kind => markers[kind]);
+    button.setAttribute("aria-label", [dateLabel, ...eventLabels].join(", "));
     button.setAttribute("aria-haspopup", "dialog");
     button.append(badges);
     button.addEventListener("click", () => {
@@ -543,6 +584,10 @@ const EDIT_LABELS = {
 function openEditor(item) {
   if (saving || loading) return;
   edit = item;
+  element("edit-done-option").hidden = item.kind !== "plan";
+  element("edit-done").checked = Boolean(item.done);
+  element("delete-event").hidden = !["plan", "meeting"].includes(item.kind);
+  element("delete-confirmation").hidden = true;
   const fields = element("edit-fields");
   fields.replaceChildren();
   for (const [key, value] of Object.entries(item.fields)) {
@@ -590,6 +635,7 @@ editForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (loading || saving) return;
   const data = new FormData(editForm);
+  if (edit.kind === "plan") data.set("done", String(element("edit-done").checked));
   const day = data.get("date") || selected;
   saving = true;
   updateButtons();
@@ -606,6 +652,38 @@ editForm.addEventListener("submit", async event => {
       }
       if (!updatedDay) showDayForm(null);
       dayStatus.textContent = refreshed ? "Изменения сохранены." : "Изменения сохранены. Откройте день заново, чтобы обновить список.";
+    }
+  } catch (error) {
+    dayStatus.textContent = error.message;
+  } finally {
+    saving = false;
+    updateButtons();
+  }
+});
+
+element("delete-event").addEventListener("click", () => {
+  element("delete-confirmation").hidden = false;
+  element("cancel-delete").focus();
+});
+element("cancel-delete").addEventListener("click", () => {
+  element("delete-confirmation").hidden = true;
+  element("delete-event").focus();
+});
+element("confirm-delete").addEventListener("click", async () => {
+  if (saving || loading) return;
+  saving = true;
+  updateButtons();
+  dayStatus.textContent = "";
+  try {
+    await request(`/api/events/${edit.kind}/${edit.id}/`, {method: "DELETE"});
+    const key = edit.kind === "plan" ? "plans" : "meetings";
+    calendar[key] = calendar[key].filter(item => item.edit.id !== edit.id);
+    renderCalendar();
+    await loadMonth(calendar.month);
+    if (dayDialog.open) {
+      openDay(calendar.days.find(day => day.date === selected));
+      dayStatus.textContent = "Запись удалена.";
+      dayDialog.querySelector("[data-close]").focus();
     }
   } catch (error) {
     dayStatus.textContent = error.message;

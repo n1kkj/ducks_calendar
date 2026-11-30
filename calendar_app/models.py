@@ -75,6 +75,7 @@ class DayPlan(models.Model):
     date = models.DateField("дата", db_index=True)
     title = models.CharField("название", max_length=200)
     details = models.TextField("подробности", blank=True)
+    done = models.BooleanField("выполнено", default=False)
 
     class Meta:
         ordering = ["date", "id"]

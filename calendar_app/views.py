@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from .models import AnnualEvent, Contact, DayPlan, Meeting, Member, MonthTask, Vacation
 from .production import PRODUCTION_CALENDARS, production_day
@@ -213,9 +213,23 @@ def create_meeting(request: HttpRequest, member: Member) -> JsonResponse:
     return JsonResponse(meeting_item(meeting), status=201)
 
 
+@csrf_exempt
+@require_POST
+@member_required
+def set_plan_completion(request: HttpRequest, member: Member, pk: int) -> JsonResponse:
+    value = request.POST.get("done")
+    if value not in ("true", "false"):
+        return JsonResponse({"error": "Укажите статус задачи."}, status=400)
+    if not 1 <= pk < 2**63 or not DayPlan.objects.filter(pk=pk).update(done=value == "true"):
+        return JsonResponse({"error": "Задача не найдена."}, status=404)
+    return JsonResponse({"done": value == "true"})
+
+
 def plan_item(plan: DayPlan) -> dict:
     fields = {"date": plan.date, "title": plan.title, "details": plan.details}
-    return {**fields, "edit": {"kind": "plan", "id": plan.pk, "fields": fields}}
+    return {**fields, "done": plan.done, "edit": {
+        "kind": "plan", "id": plan.pk, "done": plan.done, "fields": fields,
+    }}
 
 
 EDIT_FIELDS = {
@@ -228,19 +242,26 @@ EDIT_FIELDS = {
 
 
 @csrf_exempt
-@require_POST
+@require_http_methods(["POST", "DELETE"])
 @member_required
 @transaction.atomic
 def update_event(request: HttpRequest, member: Member, kind: str, pk: int) -> JsonResponse:
     if kind not in EDIT_FIELDS or not 1 <= pk < 2**63:
         return JsonResponse({"error": "Запись не найдена."}, status=404)
+    if request.method == "DELETE" and kind not in ("plan", "meeting"):
+        return JsonResponse({"error": "Эту запись нельзя удалить здесь."}, status=405)
     model, fields = EDIT_FIELDS[kind]
     instance = model.objects.filter(pk=pk).first()
     if instance is None or (kind == "member-birthday" and not instance.active):
         return JsonResponse({"error": "Запись не найдена."}, status=404)
+    if request.method == "DELETE":
+        instance.delete()
+        return JsonResponse({"deleted": True})
     if kind == "meeting":
         form = MeetingForm(request.POST, instance.author, instance)
     else:
+        if kind == "plan" and "done" in request.POST:
+            fields = (*fields, "done")
         form_class = forms.modelform_factory(model, fields=fields)
         form = form_class(request.POST, instance=instance)
     if not form.is_valid():
