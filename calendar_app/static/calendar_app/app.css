@@ -40,6 +40,7 @@ main {
   gap: .65rem;
 }
 #dashboard:not([data-level="days"]) { grid-template-rows: minmax(0, 1fr); }
+#dashboard[data-level="days"] { width: min(100%, 32rem); align-self: center; }
 #app {
   display: flex;
   flex-direction: column;
@@ -95,7 +96,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .arrow, .close { width: 2.5rem; height: 2.5rem; padding: 0; font-size: 1.4rem; }
 .weekdays, .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .23rem; }
 .weekdays { color: var(--muted); text-align: center; font-size: .72rem; margin: .65rem 0 .35rem; }
-.days, .overview {
+.days, .overview { touch-action: pan-y; }
+.day, .day-blank { aspect-ratio: 1; min-width: 0; }
+.day { padding: 0; font-variant-numeric: tabular-nums; }
+.day.off { color: var(--accent); background: #281517; }
+.day[aria-current="date"] { border-color: var(--accent); color: var(--accent); font-weight: 750; }
+.marks { display: flex; justify-content: center; gap: 2px; min-height: .25rem; margin-top: .1rem; }
+.holiday { --mark: var(--accent); }
+.vacation { --mark: #69d7b1; }
+.plan { --mark: #83acff; }
+.birthday { --mark: #ce9dff; }
+.anniversary { --mark: #ffd060; }
+.meeting { --mark: #ffbf78; }
+.marks span { width: .24rem; height: .24rem; border-radius: 50%; background: var(--mark); }
+.overview {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: repeat(4, minmax(min-content, 1fr));
@@ -108,20 +122,31 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 .overview button { min-height: 2.75rem; padding: .3rem; }
 .overview button[aria-current] { border-color: var(--accent); color: var(--accent); }
+#dashboard[data-level="months"] .overview {
+  row-gap: clamp(1.25rem, 4dvh, 2.5rem);
+  column-gap: clamp(.35rem, 2vw, 1.1rem);
+  margin-top: .85rem;
+}
 .overview .month-tile {
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   min-width: 0;
-  font-size: clamp(.72rem, 3.5vw, 1.28rem);
+  padding: .25rem .1rem;
+  background: transparent;
+  text-align: left;
+  font-size: clamp(.95rem, 4.45vw, 1.65rem);
+  line-height: 1.2;
   font-weight: 700;
 }
+.overview .month-tile[aria-current] { border-color: transparent; }
 .month-preview {
   width: 100%;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   margin-top: .35rem;
   color: #eeeef2;
+  text-align: center;
   font-size: clamp(.47rem, 2.55vw, 1rem);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
