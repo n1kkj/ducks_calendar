@@ -45,6 +45,7 @@ async function request(url, options = {}) {
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       element("app").hidden = true;
+      element("dashboard").hidden = true;
       for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
       calendarStatus.textContent = data.error;
     }
@@ -99,7 +100,7 @@ function dayEvents(day) {
     events.push(["anniversary", anniversary.name, "", anniversary.edit]);
   }
   for (const meeting of calendar.meetings.filter(meeting => meeting.date === day.date)) {
-    events.push(["meeting", `Встреча · ${meeting.title || meeting.place}`, [meeting.place && meeting.place !== meeting.title ? meeting.place : "", [meeting.author, ...meeting.people].join(", ")].filter(Boolean).join(" · "), meeting.edit]);
+    events.push(["meeting", `Встреча · ${meeting.title || meeting.place}`, [meeting.time, meeting.place && meeting.place !== meeting.title ? meeting.place : "", [meeting.author, ...meeting.people].join(", ")].filter(Boolean).join(" · "), meeting.edit]);
   }
   return events;
 }
@@ -127,7 +128,7 @@ function openDay(day) {
   showDayEvents(day);
   planForm.reset();
   meetingForm.reset();
-  renderGuestPicker(element("people"), "guests", calendar.meeting_guests || [], []);
+  renderMeetingPicker(element("people"), []);
   showDayForm(null);
   if (!dayDialog.open) dayDialog.showModal();
 }
@@ -167,12 +168,26 @@ function renderCalendar() {
   while (days.children.length < 42) addBlankDay(days);
 }
 
-function renderGuestPicker(container, field, options, selectedPeople) {
+function renderMeetingPicker(container, selectedPeople) {
+  const picker = document.createElement("div");
+  picker.className = "guest-picker";
+  renderGuestPicker(picker, calendar.meeting_options || [], selectedPeople);
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.name = "new_contact";
+  input.maxLength = 120;
+  input.placeholder = "Имя";
+  label.append("Добавить нового человека", input);
+  container.replaceChildren(picker, label);
+}
+
+function renderGuestPicker(container, options, selectedPeople) {
   container.replaceChildren();
-  const names = new Map([...options, ...selectedPeople].map(person => [String(person.id), person.name]));
-  const selectedIds = new Set(selectedPeople.map(person => String(person.id)));
+  const key = person => `${person.field}:${person.id}`;
+  const names = new Map([...options, ...selectedPeople].map(person => [key(person), person]));
+  const selectedIds = new Set(selectedPeople.map(key));
   if (!names.size) {
-    container.textContent = "Добавьте дни рождения в ежегодные события.";
+    container.textContent = "Список людей пока пуст.";
     return;
   }
   const select = document.createElement("select");
@@ -184,7 +199,7 @@ function renderGuestPicker(container, field, options, selectedPeople) {
   function refresh() {
     select.replaceChildren(new Option("Добавить человека…", ""));
     chips.replaceChildren();
-    for (const [id, name] of names) {
+    for (const [id, {name, field, id: personId}] of names) {
       if (!selectedIds.has(id)) {
         select.add(new Option(name, id));
         continue;
@@ -192,7 +207,7 @@ function renderGuestPicker(container, field, options, selectedPeople) {
       const input = document.createElement("input");
       input.type = "hidden";
       input.name = field;
-      input.value = id;
+      input.value = personId;
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "guest-chip";
@@ -242,6 +257,8 @@ async function loadMonth(month = "") {
     renderCalendar();
     renderNavigation();
     element("app").hidden = false;
+    element("dashboard").hidden = false;
+    renderUpcoming(calendar.upcoming || []);
     await renderReview(calendar.month.slice(0, 4)).catch(error => {
       calendarStatus.textContent = error.message;
     });
@@ -253,6 +270,35 @@ async function loadMonth(month = "") {
     loading = false;
     if (calendar) renderNavigation();
     updateButtons();
+  }
+}
+
+function renderUpcoming(events) {
+  const list = element("upcoming-list");
+  const scrollTop = list.scrollTop;
+  list.replaceChildren();
+  for (const item of events) {
+    const date = shortDate.format(new Date(item.date));
+    addItem(list, item.title, [date, item.time, item.people.join(", ")].filter(Boolean).join(" · "));
+  }
+  if (!events.length) addItem(list, "На ближайшие 7 дней записей нет.");
+  list.scrollTop = scrollTop;
+}
+
+const highlightsByYear = new Map();
+const highlightsPending = new Set();
+
+async function loadYearHighlights(year) {
+  if (highlightsByYear.has(year) || highlightsPending.has(year)) return;
+  highlightsPending.add(year);
+  try {
+    const data = await request(`/api/year-highlights/${year}/`);
+    highlightsByYear.set(year, data.days);
+    if (level === "months" && browseYear === year) renderNavigation();
+  } catch (error) {
+    calendarStatus.textContent = error.message;
+  } finally {
+    highlightsPending.delete(year);
   }
 }
 
@@ -286,7 +332,13 @@ function monthPreview(year, month) {
   for (let index = 0; index < 42; index++) {
     const cell = document.createElement("span");
     const day = index - offset + 1;
-    if (day > 0 && day <= last.getUTCDate()) cell.textContent = day;
+    if (day > 0 && day <= last.getUTCDate()) {
+      cell.textContent = day;
+      const date = first.toISOString().slice(0, 8) + String(day).padStart(2, "0");
+      if (index % 7 >= 5) cell.classList.add("off");
+      for (const kind of highlightsByYear.get(year)?.[date] || []) cell.classList.add(kind);
+      if (date === calendar.today) cell.classList.add("today");
+    }
     preview.append(cell);
   }
   return preview;
@@ -298,7 +350,10 @@ function renderNavigation() {
   const yearStart = Math.floor((browseYear - 1) / 12) * 12 + 1;
   element("days").hidden = !isDays;
   element("weekdays").hidden = !isDays;
+  element("dashboard").dataset.level = level;
   element("calendar-actions").hidden = !isDays;
+  element("upcoming").hidden = !isDays;
+  if (level === "months") loadYearHighlights(browseYear);
   overview.hidden = isDays;
   monthButton.hidden = !isDays;
   monthButton.textContent = monthLabels[Number(month) - 1];
@@ -343,9 +398,7 @@ function updateButtons() {
   monthButton.disabled = busy || !calendar;
   yearButton.disabled = busy || !calendar;
   for (const form of [planForm, meetingForm, editForm]) {
-    form.querySelector("button.primary").disabled = busy || (
-      form === meetingForm && !calendar?.meeting_guests?.length
-    );
+    form.querySelector("button.primary").disabled = busy;
   }
 }
 
@@ -382,7 +435,7 @@ function renderMeetingStats() {
   statsCount.textContent = statsPerson.value ? `Встреч: ${meetings.length}` : "";
   statsList.replaceChildren();
   for (const meeting of meetings) {
-    addItem(statsList, meeting.title, shortDate.format(new Date(meeting.date)));
+    addItem(statsList, meeting.title, [shortDate.format(new Date(meeting.date)), meeting.time].filter(Boolean).join(" · "));
   }
   if (!meetings.length) addItem(statsList, "Встреч пока нет.");
 }
@@ -481,7 +534,7 @@ calendarCard.addEventListener("touchcancel", () => {
 });
 
 const EDIT_LABELS = {
-  date: ["Дата", "date"], title: ["Задача", "text", 200], details: ["Подробности", "textarea"],
+  date: ["Дата", "date"], time: ["Время (необязательно)", "time"], title: ["Задача", "text", 200], details: ["Подробности", "textarea"],
   name: ["Имя или название", "text", 120], month: ["Месяц", "number", 12], day: ["День", "number", 31],
   birthday: ["Дата рождения", "date"], place: ["Место", "text", 160],
   start: ["Начало", "date"], end: ["Конец", "date"], note: ["Комментарий", "text", 200],
@@ -493,16 +546,25 @@ function openEditor(item) {
   const fields = element("edit-fields");
   fields.replaceChildren();
   for (const [key, value] of Object.entries(item.fields)) {
+    if (key === "contacts") continue;
     if (key === "people" || key === "guests") {
       if (key === "people" && !value.length) continue;
       const group = document.createElement("fieldset");
       const legend = document.createElement("legend");
       legend.textContent = key === "guests" ? "С кем" : "Участники старой записи";
-      const people = document.createElement("div");
-      people.className = "guest-picker";
-      const options = key === "guests" ? calendar.meeting_guests || [] : value;
-      renderGuestPicker(people, key, options, value);
-      group.append(legend, people);
+      const picker = document.createElement("div");
+      picker.className = "guest-picker";
+      if (key === "guests") {
+        const selectedPeople = [
+          ...value.map(person => ({...person, field: "guests"})),
+          ...(item.fields.contacts || []).map(person => ({...person, field: "contacts"})),
+        ];
+        renderMeetingPicker(picker, selectedPeople);
+      } else {
+        const legacy = value.map(person => ({...person, field: "people"}));
+        renderGuestPicker(picker, legacy, legacy);
+      }
+      group.append(legend, picker);
       fields.append(group);
       continue;
     }
@@ -512,7 +574,7 @@ function openEditor(item) {
     if (type !== "textarea") input.type = type;
     input.name = key;
     input.value = value ?? "";
-    input.required = !["details", "note", "place"].includes(key) && !(item.kind === "meeting" && key === "title");
+    input.required = !["details", "note", "place", "time"].includes(key) && !(item.kind === "meeting" && key === "title");
     if (type === "number") {
       input.min = 1;
       input.max = limit;
@@ -534,6 +596,7 @@ editForm.addEventListener("submit", async event => {
   dayStatus.textContent = "";
   try {
     await request(`/api/events/${edit.kind}/${edit.id}/`, {method: "POST", body: data});
+    highlightsByYear.clear();
     const refreshed = await loadMonth(day.slice(0, 7));
     if (dayDialog.open) {
       const updatedDay = refreshed && calendar.days.find(item => item.date === day);
@@ -564,18 +627,16 @@ function handleDayForm(form, url, collection, message) {
     dayStatus.textContent = "";
     try {
       const item = await request(url, { method: "POST", body: data });
-      calendar[collection].push(item);
-      renderCalendar();
+      const refreshed = await loadMonth(calendar.month);
+      if (!refreshed && !element("app").hidden) {
+        calendar[collection].push(item);
+        renderCalendar();
+      }
       if (dayDialog.open && selected === date) {
         showDayEvents(calendar.days.find(day => day.date === date));
         showDayForm(null);
         dayStatus.textContent = message;
         dayDialog.querySelector("[data-close]").focus();
-      }
-      if (collection === "meetings") {
-        await renderReview(calendar.month.slice(0, 4)).catch(error => {
-          calendarStatus.textContent = error.message;
-        });
       }
     } catch (error) {
       if (dayDialog.open && selected === date) dayStatus.textContent = error.message;

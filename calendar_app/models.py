@@ -103,8 +103,34 @@ class MonthTask(models.Model):
         return self.title
 
 
+class Contact(models.Model):
+    name = models.CharField("имя", max_length=120)
+    name_key = models.CharField(max_length=360, unique=True, editable=False)
+
+    class Meta:
+        verbose_name = "контакт"
+        verbose_name_plural = "контакты"
+
+    def clean(self) -> None:
+        super().clean()
+        key = " ".join(self.name.split()).casefold()
+        if not key:
+            raise ValidationError({"name": "Укажите имя."})
+        if Contact.objects.filter(name_key=key).exclude(pk=self.pk).exists():
+            raise ValidationError({"name": "Этот контакт уже есть."})
+
+    def save(self, *args: object, **kwargs: object) -> None:
+        self.name = " ".join(self.name.split())
+        self.name_key = self.name.casefold()
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class Meeting(models.Model):
     date = models.DateField("дата встречи", db_index=True)
+    time = models.TimeField("время", null=True, blank=True)
     title = models.CharField("название", max_length=200, blank=True)
     place = models.CharField("место", max_length=160, blank=True)
     author = models.ForeignKey(Member, models.PROTECT, verbose_name="кто отметил")
@@ -115,6 +141,8 @@ class Meeting(models.Model):
         AnnualEvent, blank=True, verbose_name="с кем встретились",
         limit_choices_to={"kind": AnnualEvent.Kind.BIRTHDAY},
     )
+
+    contacts = models.ManyToManyField(Contact, blank=True, verbose_name="другие гости")
 
     class Meta:
         ordering = ["date", "id"]
@@ -135,6 +163,7 @@ class Meeting(models.Model):
         for guest in self.guests.all():
             key = ("member", guest.member_id) if guest.member_id else ("guest", guest.pk)
             attendees.setdefault(key, guest.name)
+        attendees.update({("contact", contact.pk): contact.name for contact in self.contacts.all()})
         attendees["member", self.author_id] = self.author.name
         return attendees
 

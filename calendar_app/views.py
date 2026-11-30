@@ -7,6 +7,7 @@ from typing import Callable
 from django import forms
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -15,9 +16,10 @@ from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import AnnualEvent, DayPlan, Meeting, Member, MonthTask, Vacation
+from .models import AnnualEvent, Contact, DayPlan, Meeting, Member, MonthTask, Vacation
 from .production import PRODUCTION_CALENDARS, production_day
 from .recurrence import annual_date
+from .reminders import scheduled_events
 from .telegram import verified_user_id
 
 
@@ -53,11 +55,13 @@ def meeting_item(meeting: Meeting) -> dict:
     attendees = [person for person in meeting.people.all() if person.pk != meeting.author_id]
     names = meeting.attendees()
     names.pop(("member", meeting.author_id))
+    time = meeting.time.strftime("%H:%M") if meeting.time else ""
     return {
-        "id": meeting.pk, "date": meeting.date, "place": meeting.place, "title": meeting.label,
+        "id": meeting.pk, "date": meeting.date, "time": time, "place": meeting.place, "title": meeting.label,
         "author": meeting.author.name, "people": list(names.values()),
         "edit": {"kind": "meeting", "id": meeting.pk, "fields": {
-            "date": meeting.date, "title": meeting.title, "place": meeting.place,
+            "date": meeting.date, "time": time, "title": meeting.title, "place": meeting.place,
+            "contacts": [{"id": item.pk, "name": item.name} for item in meeting.contacts.all()],
             "guests": [{"id": guest.pk, "name": guest.name} for guest in meeting.guests.all()],
             "people": [{"id": person.pk, "name": person.name} for person in attendees],
         }, "author": meeting.author_id},
@@ -107,6 +111,7 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
         elif event.kind == AnnualEvent.Kind.ANNIVERSARY:
             anniversaries.append(item)
 
+    guests = list(AnnualEvent.objects.filter(kind=AnnualEvent.Kind.BIRTHDAY).order_by("name", "pk"))
     vacations = Vacation.objects.filter(start__lte=last, end__gte=first).select_related("member")
     meetings = Meeting.objects.filter(date__range=(first, last)).select_related("author")
     return JsonResponse({
@@ -114,9 +119,9 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
         "today": today,
         "member": {"id": member.pk, "name": member.name},
         "members": [{"id": person.pk, "name": person.name} for person in members],
-        "meeting_guests": list(AnnualEvent.objects.filter(
-            kind=AnnualEvent.Kind.BIRTHDAY,
-        ).order_by("name", "pk").values("id", "name")),
+        "meeting_guests": [{"id": guest.pk, "name": guest.name} for guest in guests],
+        "meeting_options": meeting_options(member, guests, today),
+        "upcoming": upcoming_events(today),
         "production": {
             "country": country, "year": year,
             "available": (country, year) in PRODUCTION_CALENDARS and first.year == year,
@@ -133,14 +138,14 @@ def calendar_month(request: HttpRequest, member: Member) -> JsonResponse:
         "tasks": list(MonthTask.objects.filter(month=first).values("title", "details", "done")),
         "birthdays": list(birthdays.values()),
         "anniversaries": anniversaries,
-        "meetings": [meeting_item(item) for item in meetings.prefetch_related("people", "guests")],
+        "meetings": [meeting_item(item) for item in meetings.prefetch_related("people", "guests", "contacts")],
     })
 
 
 class MeetingForm(forms.ModelForm):
     class Meta:
         model = Meeting
-        fields = ("date", "title", "place", "people", "guests")
+        fields = ("date", "time", "title", "place", "people", "guests", "contacts")
 
     def __init__(self, data: object, member: Member, instance: Meeting | None = None) -> None:
         super().__init__(data=data, instance=instance)
@@ -151,9 +156,19 @@ class MeetingForm(forms.ModelForm):
 
     def clean(self) -> dict:
         cleaned = super().clean()
-        if not cleaned.get("people") and not cleaned.get("guests"):
+        new_contact = " ".join(self.data.get("new_contact", "").split())
+        if len(new_contact) > 120:
+            self.add_error("contacts", "Имя должно быть не длиннее 120 символов.")
+        if not any(cleaned.get(field) for field in ("people", "guests", "contacts")) and not new_contact:
             self.add_error("guests", "Выберите, с кем была или будет встреча.")
+        cleaned["new_contact"] = new_contact
         return cleaned
+
+    def add_new_contact(self, meeting: Meeting) -> None:
+        name = self.cleaned_data["new_contact"]
+        if name:
+            contact, _ = Contact.objects.get_or_create(name_key=name.casefold(), defaults={"name": name})
+            meeting.contacts.add(contact)
 
     def clean_place(self) -> str:
         return " ".join(self.cleaned_data["place"].split())
@@ -194,6 +209,7 @@ def create_meeting(request: HttpRequest, member: Member) -> JsonResponse:
     meeting.author = member
     meeting.save()
     form.save_m2m()
+    form.add_new_contact(meeting)
     return JsonResponse(meeting_item(meeting), status=201)
 
 
@@ -232,7 +248,9 @@ def update_event(request: HttpRequest, member: Member, kind: str, pk: int) -> Js
             {"error": "Проверьте данные события.", "fields": form.errors.get_json_data()},
             status=400,
         )
-    form.save()
+    saved = form.save()
+    if kind == "meeting":
+        form.add_new_contact(saved)
     return JsonResponse({"saved": True})
 
 
@@ -249,7 +267,7 @@ def year_review(request: HttpRequest, member: Member) -> JsonResponse:
         return JsonResponse({"year": year, "available": False})
 
     meetings = Meeting.objects.filter(date__range=(first, min(last, today)))
-    meetings = meetings.select_related("author").prefetch_related("people", "guests")
+    meetings = meetings.select_related("author").prefetch_related("people", "guests", "contacts")
     places = Counter()
     place_names = {}
     people = Counter()
@@ -280,14 +298,17 @@ def meeting_stats_2027(request: HttpRequest, member: Member) -> JsonResponse:
     for guest in AnnualEvent.objects.filter(kind=AnnualEvent.Kind.BIRTHDAY):
         key = ("member", guest.member_id) if guest.member_id else ("guest", guest.pk)
         people.setdefault(key, guest.name)
+    for contact in Contact.objects.all():
+        people["contact", contact.pk] = contact.name
     meetings = Meeting.objects.filter(date__range=(start, end)).select_related("author")
     rows = []
-    for meeting in meetings.prefetch_related("people", "guests").order_by("date", "id"):
+    for meeting in meetings.prefetch_related("people", "guests", "contacts").order_by("date", "id"):
         attendees = meeting.attendees()
         for key, name in attendees.items():
             people.setdefault(key, name)
         rows.append({
             "title": meeting.label, "date": meeting.date,
+            "time": meeting.time.strftime("%H:%M") if meeting.time else "",
             "attendees": [f"{kind}:{pk}" for kind, pk in attendees],
         })
     return JsonResponse({
@@ -297,3 +318,69 @@ def meeting_stats_2027(request: HttpRequest, member: Member) -> JsonResponse:
         ],
         "meetings": rows,
     })
+
+
+def meeting_options(member: Member, guests: list, today: date) -> list:
+    viewer = ("member", member.pk)
+    counts = Counter()
+    meetings = Meeting.objects.filter(
+        Q(author=member) | Q(people=member) | Q(guests__member=member),
+        date__lte=today,
+    ).distinct().select_related("author")
+    for meeting in meetings.prefetch_related("people", "guests", "contacts"):
+        counts.update(key for key in meeting.attendees() if key != viewer)
+    options = []
+    for guest in guests:
+        key = ("member", guest.member_id) if guest.member_id else ("guest", guest.pk)
+        options.append((counts[key], {"id": guest.pk, "name": guest.name, "field": "guests"}))
+    for contact in Contact.objects.all():
+        options.append((counts["contact", contact.pk], {
+            "id": contact.pk, "name": contact.name, "field": "contacts",
+        }))
+    options.sort(key=lambda entry: (-entry[0], entry[1]["name"].casefold()))
+    return [option for _, option in options]
+
+
+def upcoming_events(today: date) -> list:
+    end = today + timedelta(days=6)
+    meetings = Meeting.objects.filter(date__range=(today, end)).select_related("author")
+    by_day = {}
+    for meeting in meetings.prefetch_related("people", "guests", "contacts").order_by("date", "time", "id"):
+        by_day.setdefault(meeting.date, []).append({
+            "title": meeting.label, "date": meeting.date,
+            "time": meeting.time.strftime("%H:%M") if meeting.time else "",
+            "people": list(meeting.attendees().values()),
+        })
+    result = []
+    for offset in range(7):
+        day = today + timedelta(days=offset)
+        for key, title in scheduled_events(day):
+            if key.startswith("meeting:"):
+                continue
+            result.append({"title": title, "date": day, "time": "", "people": []})
+        result.extend(by_day.get(day, []))
+    return result
+
+
+@require_GET
+@member_required
+def year_highlights(request: HttpRequest, member: Member, year: int) -> JsonResponse:
+    if not 1 <= year <= 9999:
+        return JsonResponse({"error": "Укажите корректный год."}, status=400)
+    highlights = {}
+    country = settings.PRODUCTION_CALENDAR_COUNTRY
+    calendar_year = settings.PRODUCTION_CALENDAR_YEAR
+    if year == calendar_year:
+        for month in range(1, 13):
+            for day in range(1, monthrange(year, month)[1] + 1):
+                when = date(year, month, day)
+                production = production_day(when, country, calendar_year)
+                if production:
+                    highlights.setdefault(when.isoformat(), []).append("off")
+    for event in AnnualEvent.objects.all():
+        day = annual_date(event.month, event.day, year).isoformat()
+        highlights.setdefault(day, []).append(event.kind)
+    for birthday in Member.objects.filter(active=True, birthday__isnull=False).values_list("birthday", flat=True):
+        day = annual_date(birthday.month, birthday.day, year).isoformat()
+        highlights.setdefault(day, []).append("birthday")
+    return JsonResponse({"days": highlights})

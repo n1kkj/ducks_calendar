@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.http import HttpRequest
 
-from .models import AnnualEvent, DayPlan, Meeting, Member, MonthTask, Vacation
+from .models import AnnualEvent, Contact, DayPlan, Meeting, Member, MonthTask, Vacation
 
 
 @admin.register(Member)
@@ -40,16 +40,19 @@ class MonthTaskAdmin(admin.ModelAdmin):
     search_fields = ("title",)
 
 
+admin.site.register(Contact)
+
+
 @admin.register(Meeting)
 class MeetingAdmin(admin.ModelAdmin):
-    list_display = ("label", "place", "date", "author")
+    list_display = ("label", "place", "date", "time", "author")
     list_select_related = ("author",)
 
     def get_readonly_fields(self, request: HttpRequest, obj: Meeting | None = None) -> tuple:
         return ("author",) if obj is not None else ()
     date_hierarchy = "date"
     search_fields = ("place",)
-    filter_horizontal = ("guests", "people")
+    filter_horizontal = ("guests", "contacts", "people")
 
 
 admin.site.site_header = "Календарь друзей"

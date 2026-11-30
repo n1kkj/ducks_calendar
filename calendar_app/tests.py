@@ -360,3 +360,33 @@ class CalendarTests(TestCase):
         self.assertIn(guest_key, data["meetings"][0]["attendees"])
         self.assertIn(f"member:{self.bob.pk}", data["meetings"][0]["attendees"])
         self.assertNotIn(guest_key, data["meetings"][1]["attendees"])
+
+    def test_meeting_time_contacts_ranking_and_upcoming(self) -> None:
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 30)):
+            old = self.client.post("/api/meetings/", {
+                "date": "2026-12-15", "title": "Старая встреча", "new_contact": "  Зоя  Петрова ",
+            }, headers=self.headers)
+            self.assertEqual(old.status_code, 201, old.content)
+            upcoming = self.client.post("/api/meetings/", {
+                "date": "2027-01-02", "title": "Встреча в январе", "time": "18:30",
+                "new_contact": "зоя петрова",
+            }, headers=self.headers)
+            self.assertEqual(upcoming.status_code, 201, upcoming.content)
+            self.assertEqual(upcoming.json()["time"], "18:30")
+            self.assertEqual(upcoming.json()["people"], ["Зоя Петрова"])
+            self.assertEqual(old.json()["edit"]["fields"]["contacts"], upcoming.json()["edit"]["fields"]["contacts"])
+            month = self.client.get("/api/calendar/?month=2026-12", headers=self.headers).json()
+            self.assertEqual(month["meeting_options"][0]["name"], "Зоя Петрова")
+            event = next(item for item in month["upcoming"] if item["title"] == "Встреча в январе")
+            self.assertEqual(event["date"], "2027-01-02")
+            self.assertEqual(event["people"], ["Зоя Петрова", self.alice.name])
+            self.assertEqual(event["time"], "18:30")
+            other = self.client.get("/api/calendar/", HTTP_X_TELEGRAM_INIT_DATA=signed_data(102)).json()
+            self.assertNotEqual(other["meeting_options"][0]["name"], "Зоя Петрова")
+
+    def test_year_preview_highlights(self) -> None:
+        response = self.client.get("/api/year-highlights/2026/", headers=self.headers)
+        days = response.json()["days"]
+        self.assertIn("anniversary", days["2026-05-05"])
+        self.assertIn("birthday", days["2026-06-04"])
+        self.assertIn("off", days["2026-12-31"])

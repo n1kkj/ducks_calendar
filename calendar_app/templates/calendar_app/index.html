@@ -3,34 +3,41 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Утки · Календарь</title>
   <link rel="stylesheet" href="{% static 'calendar_app/app.css' %}">
   <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
   <script defer src="{% static 'calendar_app/app.js' %}"></script>
 </head>
 <body>
+  <header class="telegram-header" aria-hidden="true"></header>
   <main>
     <p id="status" role="status">Открываем календарь…</p>
-    <section id="app" class="card" aria-label="Календарь на месяц" hidden>
-      <div class="month-header">
-        <button id="prev" class="arrow" aria-label="Предыдущий месяц">‹</button>
-        <div class="month-selectors">
-          <button id="month" class="view-choice" aria-label="Выбрать месяц"></button>
-          <button id="year" class="view-choice" aria-label="Выбрать год"></button>
+    <div id="dashboard" hidden>
+      <section id="app" class="card" aria-label="Календарь на месяц" hidden>
+        <div class="month-header">
+          <button id="prev" class="arrow" aria-label="Предыдущий месяц">‹</button>
+          <div class="month-selectors">
+            <button id="month" class="view-choice" aria-label="Выбрать месяц"></button>
+            <button id="year" class="view-choice" aria-label="Выбрать год"></button>
+          </div>
+          <button id="next" class="arrow" aria-label="Следующий месяц">›</button>
         </div>
-        <button id="next" class="arrow" aria-label="Следующий месяц">›</button>
-      </div>
-      <div class="weekdays" id="weekdays" aria-hidden="true">
-        <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
-      </div>
-      <div id="days" class="days"></div>
-      <div id="overview" class="overview" hidden></div>
+        <div class="weekdays" id="weekdays" aria-hidden="true">
+          <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
+        </div>
+        <div id="days" class="days"></div>
+        <div id="overview" class="overview" hidden></div>
+      </section>
       <footer class="actions" id="calendar-actions">
         <button id="open-meeting-stats" class="secondary" aria-haspopup="dialog">Статистика встреч 2027</button>
         <button id="open-review" class="secondary" aria-haspopup="dialog" hidden>Итоги года</button>
       </footer>
-    </section>
+      <section id="upcoming" aria-labelledby="upcoming-heading">
+        <h2 id="upcoming-heading">Ближайшие 7 дней</h2>
+        <ul id="upcoming-list" class="items" tabindex="0" aria-labelledby="upcoming-heading"></ul>
+      </section>
+    </div>
   </main>
 
   <dialog id="day-dialog" aria-labelledby="selected-date">
@@ -56,6 +63,7 @@
       </form>
       <form id="meeting-form" hidden>
         <label>Название встречи<input name="title" maxlength="200" required></label>
+        <label>Время (необязательно)<input name="time" type="time"></label>
         <label>Место (необязательно)<input name="place" maxlength="160"></label>
         <fieldset>
           <legend>С кем</legend>

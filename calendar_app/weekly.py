@@ -36,7 +36,7 @@ def send_weekly_digest(client: TelegramClient, monday: date) -> None:
     end = monday - timedelta(days=1)
     meetings = list(Meeting.objects.filter(
         date__range=(start, end),
-    ).select_related("author").prefetch_related("people", "guests"))
+    ).select_related("author").prefetch_related("people", "guests", "contacts"))
     for member in Member.objects.filter(active=True):
         text = f"Ваша статистика · {start:%d.%m}–{end:%d.%m}\n{member_stats(member, meetings)}"
         send_once(client, member.telegram_id, monday, "weekly-digest", 0, text)
