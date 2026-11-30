@@ -649,6 +649,30 @@ function handleDayForm(form, url, collection, message) {
 handleDayForm(planForm, "/api/plans/", "plans", "Задача сохранена.");
 handleDayForm(meetingForm, "/api/meetings/", "meetings", "Встреча сохранена.");
 
+function preferDesktopWindow() {
+  if (!telegram?.initData || !telegram.isVersionAtLeast?.("8.0") || !telegram.exitFullscreen) return;
+  const platform = telegram.platform;
+  const desktopApp = ["tdesktop", "macos", "unigram"].includes(platform);
+  const mobileBrowser = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const desktopWeb = ["web", "weba", "webk", "webz"].includes(platform) && !mobileBrowser;
+  if (!desktopApp && !desktopWeb) return;
+  if (telegram.isFullscreen) {
+    telegram.exitFullscreen();
+    return;
+  }
+  if (!telegram.onEvent || !telegram.offEvent) return;
+  const exitOnLaunch = () => {
+    if (telegram.isFullscreen) {
+      telegram.offEvent("fullscreenChanged", exitOnLaunch);
+      telegram.exitFullscreen();
+    }
+  };
+  telegram.onEvent("fullscreenChanged", exitOnLaunch);
+  setTimeout(() => telegram.offEvent("fullscreenChanged", exitOnLaunch), 2000);
+}
+
+preferDesktopWindow();
 telegram?.ready();
 if (telegram?.initData) {
   loadMonth();
