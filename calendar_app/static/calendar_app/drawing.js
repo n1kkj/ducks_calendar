@@ -3,6 +3,43 @@
 const drawingTools = document.getElementById("drawing-tools");
 const drawingToggle = document.getElementById("draw-toggle");
 const drawingStatus = document.getElementById("drawing-status");
+const drawingWidth = document.getElementById("drawing-width");
+const drawingColor = document.getElementById("drawing-color");
+const drawingBrushes = [...drawingTools.querySelectorAll("[data-brush]")];
+const drawingSwatches = [...drawingTools.querySelectorAll("[data-color]")];
+let drawingBrush = "pen";
+
+for (const button of drawingBrushes) {
+  button.addEventListener("click", () => {
+    drawingBrush = button.dataset.brush;
+    for (const brush of drawingBrushes) {
+      brush.setAttribute("aria-pressed", String(brush === button));
+    }
+  });
+}
+
+function updateDrawingPalette() {
+  const color = drawingColor.value;
+  for (const button of drawingSwatches) {
+    button.setAttribute("aria-pressed", String(button.dataset.color === color));
+  }
+  drawingColor.parentElement.classList.toggle(
+    "is-selected", !drawingSwatches.some(button => button.dataset.color === color),
+  );
+}
+
+for (const button of drawingSwatches) {
+  button.addEventListener("click", () => {
+    drawingColor.value = button.dataset.color;
+    updateDrawingPalette();
+  });
+}
+drawingColor.addEventListener("input", updateDrawingPalette);
+drawingColor.addEventListener("change", updateDrawingPalette);
+drawingWidth.addEventListener("input", () => {
+  document.getElementById("drawing-width-value").value = drawingWidth.value;
+});
+
 const drawingLayers = new Map();
 const drawingHistory = new Map();
 let drawingEnabled = false;
@@ -121,9 +158,9 @@ function mountDrawing(panel, period) {
     setDrawingPeriod(period);
     activeStroke = {layer, pointer: event.pointerId, stroke: {
       id: crypto.randomUUID(),
-      tool: document.getElementById("drawing-brush").value,
-      color: document.getElementById("drawing-color").value,
-      width: Number(document.getElementById("drawing-width").value),
+      tool: drawingBrush,
+      color: drawingColor.value,
+      width: Number(drawingWidth.value),
       points: [point(event)],
     }};
     drawStrokes(layer);

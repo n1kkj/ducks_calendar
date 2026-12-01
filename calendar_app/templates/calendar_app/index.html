@@ -26,15 +26,31 @@
         </div>
         <button id="draw-toggle" class="secondary" type="button" aria-pressed="false">Рисовать</button>
         <div id="drawing-tools" hidden>
-          <select id="drawing-brush" aria-label="Кисть">
-            <option value="pen">Перо</option><option value="marker">Маркер</option><option value="eraser">Ластик</option>
-          </select>
-          <select id="drawing-width" aria-label="Размер кисти">
-            <option value="3">Тонкая</option><option value="8" selected>Средняя</option><option value="18">Широкая</option>
-          </select>
-          <input id="drawing-color" type="color" value="#ff453a" aria-label="Цвет кисти">
-          <button id="drawing-undo" class="secondary" aria-label="Отменить штрих">↶</button>
-          <button id="drawing-redo" class="secondary" aria-label="Повторить штрих">↷</button>
+          <div class="drawing-brushes" role="group" aria-label="Инструменты рисования">
+            <button type="button" class="drawing-brush" data-brush="marker" aria-label="Маркер" aria-pressed="false"></button>
+            <button type="button" class="drawing-brush" data-brush="eraser" aria-label="Ластик" aria-pressed="false"></button>
+            <button type="button" class="drawing-brush" data-brush="pen" aria-label="Перо" aria-pressed="true"></button>
+          </div>
+          <div class="drawing-settings">
+            <label class="drawing-width">Толщина
+              <input id="drawing-width" type="range" min="1" max="30" value="8">
+              <output id="drawing-width-value" for="drawing-width">8</output>
+            </label>
+            <div class="drawing-actions">
+              <div class="drawing-palette" role="group" aria-label="Цвет кисти">
+                <button type="button" class="drawing-swatch" data-color="#ff453a" aria-label="Красный" aria-pressed="true"></button>
+                <button type="button" class="drawing-swatch" data-color="#ffd060" aria-label="Жёлтый" aria-pressed="false"></button>
+                <button type="button" class="drawing-swatch" data-color="#30d158" aria-label="Зелёный" aria-pressed="false"></button>
+                <button type="button" class="drawing-swatch" data-color="#64d2ff" aria-label="Голубой" aria-pressed="false"></button>
+                <button type="button" class="drawing-swatch" data-color="#bf5af2" aria-label="Фиолетовый" aria-pressed="false"></button>
+                <label class="drawing-custom" title="Выбрать свой цвет">
+                  <input id="drawing-color" type="color" value="#ff453a" aria-label="Выбрать свой цвет">
+                </label>
+              </div>
+              <button type="button" id="drawing-undo" class="secondary" aria-label="Отменить штрих">↶</button>
+              <button type="button" id="drawing-redo" class="secondary" aria-label="Повторить штрих">↷</button>
+            </div>
+          </div>
           <span id="drawing-status" role="status"></span>
         </div>
         <div class="weekdays" id="weekdays" aria-hidden="true">
