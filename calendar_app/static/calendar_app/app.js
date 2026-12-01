@@ -175,7 +175,7 @@ function openDay(day) {
 
 function monthPanel(data) {
   const first = new Date(data.days[0].date);
-  const panel = makePeriodPanel(data.month, `${monthLabels[Number(data.month.slice(5)) - 1]} ${Number(data.month.slice(0, 4))}`);
+  const panel = makePeriodPanel(data.month, monthLabels[Number(data.month.slice(5)) - 1]);
   const days = document.createElement("div");
   days.className = "days";
   panel.append(days);
@@ -188,7 +188,10 @@ function monthPanel(data) {
     button.className = day.production || [0, 6].includes(new Date(day.date).getUTCDay())
       ? "day off" : "day";
     button.dataset.date = day.date;
-    button.textContent = Number(day.date.slice(-2));
+    const number = document.createElement("span");
+    number.className = "day-number";
+    number.textContent = Number(day.date.slice(-2));
+    button.append(number);
     if (day.date === data.today) button.setAttribute("aria-current", "date");
     const badges = document.createElement("span");
     badges.className = "marks";
@@ -213,6 +216,13 @@ function monthPanel(data) {
     days.append(button);
   }
   while (days.children.length % 7) addBlankDay(days);
+  const cells = [...days.children];
+  for (let index = 0; index < cells.length; index += 7) {
+    const week = document.createElement("div");
+    week.className = "calendar-week";
+    week.append(...cells.slice(index, index + 7));
+    days.append(week);
+  }
   panel.calendarData = data;
   mountDrawing(panel, data.month);
   return panel;
@@ -262,12 +272,20 @@ function updateStreamHeader() {
   const panel = visiblePeriod(level === "days" ? monthStream : overview);
   if (!panel?.dataset.period) return;
   const period = panel.dataset.period;
+  let headerPeriod = period;
   if (level === "days") {
-    monthButton.textContent = monthLabels[Number(period.slice(5)) - 1];
+    const weeks = panel.querySelectorAll(".calendar-week");
+    const lastTwoWeeks = weeks[weeks.length - 2];
+    const next = panel.nextElementSibling;
+    if (lastTwoWeeks && next?.dataset.period &&
+        lastTwoWeeks.getBoundingClientRect().top <= monthStream.getBoundingClientRect().top + 8) {
+      headerPeriod = next.dataset.period;
+    }
+    monthButton.textContent = monthLabels[Number(headerPeriod.slice(5)) - 1];
   } else {
     browseYear = Number(period);
   }
-  yearButton.textContent = Number(period.slice(0, 4));
+  yearButton.textContent = Number(headerPeriod.slice(0, 4));
   setDrawingPeriod(period);
 }
 
