@@ -427,3 +427,20 @@ class CalendarTests(TestCase):
         self.assertEqual(self.client.delete(f"/api/events/meeting/{meeting.pk}/", headers=self.headers).status_code, 200)
         self.assertFalse(DayPlan.objects.filter(pk=plan.pk).exists())
         self.assertFalse(Meeting.objects.filter(pk=meeting.pk).exists())
+
+    def test_drawings_are_shared_and_separate_by_period(self) -> None:
+        url = "/api/drawings/2026-12/"
+        other = {"X-Telegram-Init-Data": signed_data(102)}
+        stroke = {"tool": "marker", "color": "#ff453a", "width": 8, "points": [[0, 0], [10000, 10000]]}
+        add = {"action": "add", "id": "test-line", "stroke": stroke}
+        self.assertEqual(self.client.get(url).status_code, 401)
+        response = self.client.post(url, json.dumps(add), content_type="application/json", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(self.client.get(url, headers=other).json()["strokes"]), 1)
+        self.assertEqual(self.client.get("/api/drawings/2026/", headers=other).json()["strokes"], [])
+        remove = json.dumps({"action": "remove", "id": "test-line"})
+        self.assertEqual(self.client.post(url, remove, content_type="application/json", headers=other).status_code, 409)
+        response = self.client.post(url, remove, content_type="application/json", headers=self.headers)
+        self.assertEqual(response.json(), {"strokes": [], "revision": 2})
+        response = self.client.post(url, json.dumps(add), content_type="application/json", headers=self.headers)
+        self.assertEqual(response.json()["revision"], 3)

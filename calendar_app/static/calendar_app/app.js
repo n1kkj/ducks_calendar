@@ -78,30 +78,30 @@ function addItem(list, title, detail = "", editable = null) {
   return item;
 }
 
-function dayEvents(day) {
+function dayEvents(day, data = calendar) {
   const events = [];
   if (day.production) {
     const marker = day.production.kind === "weekend" ? "" : "holiday";
     events.push([marker, day.production.label]);
   }
-  for (const vacation of calendar.vacations) {
+  for (const vacation of data.vacations) {
     if (vacation.start <= day.date && day.date <= vacation.end) {
       const range = [vacation.start, vacation.end].map(date => shortDate.format(new Date(date)));
       const detail = [range.join(" — "), vacation.note].filter(Boolean).join(" · ");
       events.push(["vacation", `Отпуск · ${vacation.name}`, detail, vacation.edit]);
     }
   }
-  for (const plan of calendar.plans.filter(plan => plan.date === day.date)) {
+  for (const plan of data.plans.filter(plan => plan.date === day.date)) {
     const detail = [plan.done ? "Выполнено" : "", plan.details].filter(Boolean).join("\n");
     events.push(["plan", plan.title, detail, plan.edit]);
   }
-  for (const birthday of calendar.birthdays.filter(person => person.date === day.date)) {
+  for (const birthday of data.birthdays.filter(person => person.date === day.date)) {
     events.push(["birthday", `День рождения · ${birthday.name}`, "", birthday.edit]);
   }
-  for (const anniversary of (calendar.anniversaries || []).filter(item => item.date === day.date)) {
+  for (const anniversary of (data.anniversaries || []).filter(item => item.date === day.date)) {
     events.push(["anniversary", anniversary.name, "", anniversary.edit]);
   }
-  for (const meeting of calendar.meetings.filter(meeting => meeting.date === day.date)) {
+  for (const meeting of data.meetings.filter(meeting => meeting.date === day.date)) {
     events.push(["meeting", `Встреча · ${meeting.title || meeting.place}`, [meeting.time, meeting.place && meeting.place !== meeting.title ? meeting.place : "", [meeting.author, ...meeting.people].join(", ")].filter(Boolean).join(" · "), meeting.edit]);
   }
   return events;
@@ -173,21 +173,23 @@ function openDay(day) {
   if (!dayDialog.open) dayDialog.showModal();
 }
 
-function renderCalendar() {
-  const first = new Date(calendar.days[0].date);
-  const days = element("days");
-  days.replaceChildren();
+function monthPanel(data) {
+  const first = new Date(data.days[0].date);
+  const panel = makePeriodPanel(data.month, `${monthLabels[Number(data.month.slice(5)) - 1]} ${Number(data.month.slice(0, 4))}`);
+  const days = document.createElement("div");
+  days.className = "days";
+  panel.append(days);
   const offset = (first.getUTCDay() + 6) % 7;
   for (let index = 0; index < offset; index++) addBlankDay(days);
-  for (const day of calendar.days) {
-    const events = dayEvents(day);
+  for (const day of data.days) {
+    const events = dayEvents(day, data);
     const button = document.createElement("button");
     const dateLabel = shortDate.format(new Date(day.date));
     button.className = day.production || [0, 6].includes(new Date(day.date).getUTCDay())
       ? "day off" : "day";
     button.dataset.date = day.date;
     button.textContent = Number(day.date.slice(-2));
-    if (day.date === calendar.today) button.setAttribute("aria-current", "date");
+    if (day.date === data.today) button.setAttribute("aria-current", "date");
     const badges = document.createElement("span");
     badges.className = "marks";
     badges.setAttribute("aria-hidden", "true");
@@ -202,11 +204,121 @@ function renderCalendar() {
     button.setAttribute("aria-haspopup", "dialog");
     button.append(badges);
     button.addEventListener("click", () => {
-      if (!loading && !saving && Date.now() >= suppressTapUntil) openDay(day);
+      if (!loading && !saving && Date.now() >= suppressTapUntil) {
+        calendar = panel.calendarData;
+        updateStreamHeader();
+        openDay(day);
+      }
     });
     days.append(button);
   }
-  while (days.children.length < 42) addBlankDay(days);
+  while (days.children.length % 7) addBlankDay(days);
+  panel.calendarData = data;
+  mountDrawing(panel, data.month);
+  return panel;
+}
+
+const monthStream = element("days");
+let streamEpoch = 0;
+const pendingPeriods = new Set();
+
+function makePeriodPanel(period, title) {
+  const panel = document.createElement("section");
+  panel.className = "calendar-period";
+  panel.dataset.period = period;
+  const heading = document.createElement("h2");
+  heading.className = "period-heading";
+  heading.textContent = title;
+  panel.append(heading);
+  return panel;
+}
+
+function renderCalendar() {
+  const existing = monthStream.querySelector(`[data-period="${calendar.month}"]`);
+  if (existing) {
+    clearDrawingLayers(existing);
+    existing.replaceWith(monthPanel(calendar));
+  } else {
+    streamEpoch++;
+    clearDrawingLayers(monthStream);
+    monthStream.replaceChildren(monthPanel(calendar));
+    monthStream.scrollTop = 0;
+  }
+}
+
+function checkedAdjacentMonth(period, offset) {
+  const month = new Date(`${period}-01`);
+  month.setUTCMonth(month.getUTCMonth() + offset);
+  return month.getUTCFullYear() >= 1 && month.getUTCFullYear() <= 9999 ? month.toISOString().slice(0, 7) : null;
+}
+
+function visiblePeriod(stream) {
+  const top = stream.getBoundingClientRect().top + 8;
+  return [...stream.children].find(panel => panel.getBoundingClientRect().bottom > top)
+    || stream.firstElementChild;
+}
+
+function updateStreamHeader() {
+  const panel = visiblePeriod(level === "days" ? monthStream : overview);
+  if (!panel?.dataset.period) return;
+  const period = panel.dataset.period;
+  if (level === "days") {
+    monthButton.textContent = monthLabels[Number(period.slice(5)) - 1];
+  } else {
+    browseYear = Number(period);
+  }
+  yearButton.textContent = Number(period.slice(0, 4));
+  setDrawingPeriod(period);
+}
+
+async function extendStream(stream, direction) {
+  const isMonth = stream === monthStream;
+  const edge = direction < 0 ? stream.firstElementChild : stream.lastElementChild;
+  if (!edge?.dataset.period) return;
+  const next = isMonth ? checkedAdjacentMonth(edge.dataset.period, direction) : Number(edge.dataset.period) + direction;
+  if (!next || (!isMonth && (next < 1 || next > 9999))) return;
+  const period = isMonth ? next : String(next).padStart(4, "0");
+  if (pendingPeriods.has(period) || stream.querySelector(`[data-period="${period}"]`)) return;
+  pendingPeriods.add(period);
+  const epoch = streamEpoch;
+  try {
+    const data = isMonth ? await request(`/api/calendar/?month=${period}`) : null;
+    if (epoch !== streamEpoch || !edge.isConnected) return;
+    const panel = isMonth ? monthPanel(data) : yearPanel(next);
+    if (direction < 0) {
+      const before = stream.scrollHeight;
+      stream.prepend(panel);
+      stream.scrollTop += stream.scrollHeight - before;
+    } else {
+      stream.append(panel);
+    }
+    if (stream.children.length > 9) {
+      const discard = direction < 0 ? stream.lastElementChild : stream.firstElementChild;
+      const bounds = stream.getBoundingClientRect();
+      const boundsToDiscard = discard.getBoundingClientRect();
+      if (boundsToDiscard.bottom < bounds.top || boundsToDiscard.top > bounds.bottom) {
+        const before = stream.scrollHeight;
+        clearDrawingLayers(discard);
+        discard.remove();
+        if (direction > 0) stream.scrollTop -= before - stream.scrollHeight;
+      }
+    }
+    updateStreamHeader();
+  } catch (error) {
+    calendarStatus.textContent = error.message;
+  } finally {
+    pendingPeriods.delete(period);
+  }
+}
+
+for (const stream of [monthStream, overview]) {
+  stream.addEventListener("scroll", () => {
+    if (stream.hidden || level === "years") return;
+    updateStreamHeader();
+    updateButtons();
+    if (stream.scrollTop < 100) extendStream(stream, -1);
+    if (stream.scrollHeight - stream.scrollTop - stream.clientHeight < 180) extendStream(stream, 1);
+  }, {passive: true});
 }
 
 function renderMeetingPicker(container, selectedPeople) {
@@ -300,6 +412,9 @@ async function loadMonth(month = "") {
     element("app").hidden = false;
     element("dashboard").hidden = false;
     renderUpcoming(calendar.upcoming || []);
+    updateStreamHeader();
+    extendStream(monthStream, -1);
+    extendStream(monthStream, 1);
     await renderReview(calendar.month.slice(0, 4)).catch(error => {
       calendarStatus.textContent = error.message;
     });
@@ -335,7 +450,12 @@ async function loadYearHighlights(year) {
   try {
     const data = await request(`/api/year-highlights/${year}/`);
     highlightsByYear.set(year, data.days);
-    if (level === "months" && browseYear === year) renderNavigation();
+    const panel = overview.querySelector(`[data-period="${String(year).padStart(4, "0")}"]`);
+    if (panel) {
+      panel.querySelectorAll(".month-preview").forEach((preview, index) => {
+        preview.replaceWith(monthPreview(year, index + 1));
+      });
+    }
   } catch (error) {
     calendarStatus.textContent = error.message;
   } finally {
@@ -352,6 +472,10 @@ function addBlankDay(grid) {
 
 function changeLevel(nextLevel) {
   if (loading || saving) return;
+  if (level === "days") {
+    const current = visiblePeriod(monthStream)?.dataset.period;
+    if (current) browseYear = Number(current.slice(0, 4));
+  }
   level = nextLevel;
   renderNavigation();
   updateButtons();
@@ -385,46 +509,72 @@ function monthPreview(year, month) {
   return preview;
 }
 
-function renderNavigation() {
-  const [year, month] = calendar.month.split("-");
-  const isDays = level === "days";
-  const yearStart = Math.floor((browseYear - 1) / 12) * 12 + 1;
-  element("days").hidden = !isDays;
-  element("weekdays").hidden = !isDays;
-  element("dashboard").dataset.level = level;
-  element("calendar-actions").hidden = !isDays;
-  element("upcoming").hidden = !isDays;
-  if (level === "months") loadYearHighlights(browseYear);
-  overview.hidden = isDays;
-  monthButton.hidden = !isDays;
-  monthButton.textContent = monthLabels[Number(month) - 1];
-  yearButton.textContent = level === "years" ? `${yearStart}–${Math.min(yearStart + 11, 9999)}` : browseYear;
-  if (isDays) return;
-  overview.replaceChildren();
-  const entries = level === "months" ? monthLabels : Array.from(
-    {length: Math.min(12, 10000 - yearStart)}, (_, index) => yearStart + index,
-  );
-  entries.forEach((label, index) => {
+function yearPanel(year) {
+  const period = String(year).padStart(4, "0");
+  const panel = makePeriodPanel(period, year);
+  const grid = document.createElement("div");
+  grid.className = "year-grid";
+  monthLabels.forEach((label, index) => {
     const button = document.createElement("button");
     button.textContent = label;
-    if (level === "months") {
-      button.className = "month-tile";
-      button.append(monthPreview(browseYear, index + 1));
-    }
-    if (level === "months" ? Number(month) === index + 1 && Number(year) === browseYear : label === browseYear) {
-      button.setAttribute("aria-current", "true");
-    }
+    button.className = "month-tile";
+    button.append(monthPreview(year, index + 1));
     button.addEventListener("click", () => {
-      if (Date.now() < suppressTapUntil) return;
-      if (level === "months") {
-        showMonth(`${String(browseYear).padStart(4, "0")}-${String(index + 1).padStart(2, "0")}`);
-      } else {
-        browseYear = label;
-        changeLevel("months");
-      }
+      if (Date.now() >= suppressTapUntil) showMonth(`${period}-${String(index + 1).padStart(2, "0")}`);
     });
-    overview.append(button);
+    grid.append(button);
   });
+  panel.append(grid);
+  mountDrawing(panel, period);
+  loadYearHighlights(year);
+  return panel;
+}
+
+function renderNavigation() {
+  const isDays = level === "days";
+  const yearStart = Math.floor((browseYear - 1) / 12) * 12 + 1;
+  monthStream.hidden = !isDays;
+  element("weekdays").hidden = !isDays;
+  element("dashboard").dataset.level = level;
+  overview.hidden = isDays;
+  monthButton.hidden = !isDays;
+  drawingToggle.hidden = level === "years";
+  drawingTools.hidden = level === "years" || !drawingEnabled;
+  if (isDays) {
+    updateStreamHeader();
+    return;
+  }
+  if (level === "months") {
+    const period = String(browseYear).padStart(4, "0");
+    if (overview.querySelector(`[data-period="${period}"]`)) {
+      updateStreamHeader();
+      return;
+    }
+    streamEpoch++;
+    clearDrawingLayers(overview);
+    overview.replaceChildren(yearPanel(browseYear));
+    overview.scrollTop = 0;
+    updateStreamHeader();
+    extendStream(overview, -1);
+    extendStream(overview, 1);
+    return;
+  }
+  streamEpoch++;
+  clearDrawingLayers(overview);
+  overview.replaceChildren();
+  yearButton.textContent = `${yearStart}–${Math.min(yearStart + 11, 9999)}`;
+  const grid = document.createElement("div");
+  grid.className = "year-grid";
+  for (let year = yearStart; year <= Math.min(yearStart + 11, 9999); year++) {
+    const button = document.createElement("button");
+    button.textContent = year;
+    button.addEventListener("click", () => {
+      browseYear = year;
+      changeLevel("months");
+    });
+    grid.append(button);
+  }
+  overview.append(grid);
 }
 
 function updateButtons() {
@@ -444,18 +594,27 @@ function updateButtons() {
 }
 
 function moveMonth(offset) {
-  if (element(offset < 0 ? "prev" : "next").disabled) return;
-  if (level !== "days") {
-    browseYear = level === "years"
-      ? Math.floor((browseYear - 1) / 12) * 12 + 1 + offset * 12
-      : browseYear + offset;
+  if (loading || saving) return;
+  if (level === "years") {
+    browseYear = Math.max(1, Math.min(9999, Math.floor((browseYear - 1) / 12) * 12 + 1 + offset * 12));
     renderNavigation();
     updateButtons();
     return;
   }
-  const date = new Date(`${calendar.month}-01`);
-  date.setUTCMonth(date.getUTCMonth() + offset);
-  loadMonth(date.toISOString().slice(0, 7));
+  const stream = level === "days" ? monthStream : overview;
+  const current = visiblePeriod(stream);
+  if (!current) return;
+  const next = offset < 0 ? current.previousElementSibling : current.nextElementSibling;
+  if (next) {
+    next.scrollIntoView({block: "start"});
+    updateStreamHeader();
+  } else {
+    extendStream(stream, offset).then(() => {
+      const panel = offset < 0 ? current.previousElementSibling : current.nextElementSibling;
+      panel?.scrollIntoView({block: "start"});
+      updateStreamHeader();
+    });
+  }
 }
 
 element("prev").addEventListener("click", () => moveMonth(-1));
@@ -524,21 +683,14 @@ for (const shade of document.querySelectorAll(".dialog-shade")) {
 
 let pinchStart = 0;
 let pinchScale = 1;
-let swipeStart = null;
 function touchDistance(touches) {
   return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
 }
 const calendarCard = element("app");
 calendarCard.addEventListener("touchstart", event => {
-  if (event.touches.length > 1) {
-    swipeStart = null;
-    if (event.touches.length === 2 && event.target.closest(".days, .overview")) {
-      pinchStart = touchDistance(event.touches);
-      pinchScale = 1;
-    }
-  } else if (event.target.closest(".days")) {
-    const [touch] = event.touches;
-    swipeStart = {x: touch.clientX, y: touch.clientY};
+  if (!drawingEnabled && event.touches.length === 2 && event.target.closest(".calendar-stream, .overview")) {
+    pinchStart = touchDistance(event.touches);
+    pinchScale = 1;
   }
 }, {passive: true});
 calendarCard.addEventListener("touchmove", event => {
@@ -548,17 +700,6 @@ calendarCard.addEventListener("touchmove", event => {
   }
 }, {passive: false});
 calendarCard.addEventListener("touchend", event => {
-  if (swipeStart && event.touches.length === 0) {
-    const [touch] = event.changedTouches;
-    const x = touch.clientX - swipeStart.x;
-    const y = touch.clientY - swipeStart.y;
-    swipeStart = null;
-    if (level === "days" && Math.abs(x) >= 45 && Math.abs(x) > Math.abs(y) * 1.5) {
-      suppressTapUntil = Date.now() + 350;
-      moveMonth(x < 0 ? 1 : -1);
-    }
-    return;
-  }
   if (!pinchStart || event.touches.length >= 2) return;
   pinchStart = 0;
   suppressTapUntil = Date.now() + 350;
@@ -571,7 +712,6 @@ calendarCard.addEventListener("touchend", event => {
 });
 calendarCard.addEventListener("touchcancel", () => {
   pinchStart = 0;
-  swipeStart = null;
 });
 
 const EDIT_LABELS = {
@@ -751,6 +891,7 @@ function preferDesktopWindow() {
 }
 
 preferDesktopWindow();
+if (telegram?.isVersionAtLeast?.("7.7")) telegram.disableVerticalSwipes?.();
 telegram?.ready();
 if (telegram?.initData) {
   loadMonth();

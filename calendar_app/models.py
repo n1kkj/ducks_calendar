@@ -198,3 +198,9 @@ class ReminderDelivery(models.Model):
                 name="unique_reminder_delivery",
             ),
         ]
+
+
+class CalendarDrawing(models.Model):
+    period = models.CharField(max_length=7, unique=True)
+    strokes = models.JSONField(default=list)
+    revision = models.PositiveIntegerField(default=0)

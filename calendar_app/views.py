@@ -1,3 +1,6 @@
+import json
+import re
+
 from calendar import monthrange
 from collections import Counter
 from datetime import date, timedelta
@@ -16,7 +19,7 @@ from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
-from .models import AnnualEvent, Contact, DayPlan, Meeting, Member, MonthTask, Vacation
+from .models import AnnualEvent, CalendarDrawing, Contact, DayPlan, Meeting, Member, MonthTask, Vacation
 from .production import PRODUCTION_CALENDARS, production_day
 from .recurrence import annual_date
 from .reminders import scheduled_events
@@ -405,3 +408,73 @@ def year_highlights(request: HttpRequest, member: Member, year: int) -> JsonResp
         day = annual_date(birthday.month, birthday.day, year).isoformat()
         highlights.setdefault(day, []).append("birthday")
     return JsonResponse({"days": highlights})
+
+
+def valid_stroke(stroke: object) -> bool:
+    if not isinstance(stroke, dict):
+        return False
+    color = stroke.get("color")
+    width = stroke.get("width")
+    points = stroke.get("points")
+    return (
+        isinstance(color, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", color) is not None
+        and stroke.get("tool") in ("pen", "marker", "eraser")
+        and type(width) is int and 1 <= width <= 30
+        and isinstance(points, list) and 1 <= len(points) <= 400
+        and all(
+            isinstance(point, list) and len(point) == 2
+            and all(type(value) is int and 0 <= value <= 10000 for value in point)
+            for point in points
+        )
+    )
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+@member_required
+def calendar_drawing(request: HttpRequest, member: Member, period: str) -> JsonResponse:
+    if not re.fullmatch(r"(?!0000)[0-9]{4}(?:-(?:0[1-9]|1[0-2]))?", period):
+        return JsonResponse({"error": "Холст не найден."}, status=404)
+    if request.method == "GET":
+        drawing = CalendarDrawing.objects.filter(period=period).first()
+        return JsonResponse({
+            "strokes": drawing.strokes if drawing else [],
+            "revision": drawing.revision if drawing else 0,
+        })
+    try:
+        if len(request.body) > 16000:
+            raise ValueError
+        data = json.loads(request.body)
+        action = data["action"]
+        stroke_id = data["id"]
+        stroke = data.get("stroke")
+        if not isinstance(stroke_id, str) or not re.fullmatch(r"[a-zA-Z0-9-]{1,64}", stroke_id):
+            raise ValueError
+        if action not in ("add", "remove") or (action == "add" and not valid_stroke(stroke)):
+            raise ValueError
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return JsonResponse({"error": "Проверьте данные рисунка."}, status=400)
+
+    for _ in range(5):
+        drawing, _ = CalendarDrawing.objects.get_or_create(period=period)
+        strokes = drawing.strokes
+        existing = next((item for item in strokes if item["id"] == stroke_id), None)
+        if action == "add" and existing is None:
+            if len(strokes) >= 300:
+                return JsonResponse({"error": "На холсте достигнут лимит штрихов."}, status=400)
+            strokes = [*strokes, {
+                "id": stroke_id, "tool": stroke["tool"], "color": stroke["color"],
+                "width": stroke["width"], "points": stroke["points"], "author": member.pk,
+            }]
+        elif action == "remove" and existing is not None:
+            if existing["author"] != member.pk:
+                return JsonResponse({"error": "Отменить можно только свой штрих."}, status=409)
+            strokes = [item for item in strokes if item["id"] != stroke_id]
+        else:
+            return JsonResponse({"strokes": strokes, "revision": drawing.revision})
+        revision = drawing.revision + 1
+        if CalendarDrawing.objects.filter(pk=drawing.pk, revision=drawing.revision).update(
+            strokes=strokes, revision=revision,
+        ):
+            return JsonResponse({"strokes": strokes, "revision": revision})
+    return JsonResponse({"error": "Холст обновился. Попробуйте ещё раз."}, status=409)

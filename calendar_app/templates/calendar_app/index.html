@@ -7,6 +7,7 @@
   <title>Утки · Календарь</title>
   <link rel="stylesheet" href="{% static 'calendar_app/app.css' %}">
   <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="{% static 'calendar_app/drawing.js' %}"></script>
   <script defer src="{% static 'calendar_app/app.js' %}"></script>
 </head>
 <body>
@@ -23,20 +24,36 @@
           </div>
           <button id="next" class="arrow" aria-label="Следующий месяц">›</button>
         </div>
+        <button id="draw-toggle" class="secondary" type="button" aria-pressed="false">Рисовать</button>
+        <div id="drawing-tools" hidden>
+          <select id="drawing-brush" aria-label="Кисть">
+            <option value="pen">Перо</option><option value="marker">Маркер</option><option value="eraser">Ластик</option>
+          </select>
+          <select id="drawing-width" aria-label="Размер кисти">
+            <option value="3">Тонкая</option><option value="8" selected>Средняя</option><option value="18">Широкая</option>
+          </select>
+          <input id="drawing-color" type="color" value="#ff453a" aria-label="Цвет кисти">
+          <button id="drawing-undo" class="secondary" aria-label="Отменить штрих">↶</button>
+          <button id="drawing-redo" class="secondary" aria-label="Повторить штрих">↷</button>
+          <span id="drawing-status" role="status"></span>
+        </div>
         <div class="weekdays" id="weekdays" aria-hidden="true">
           <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
         </div>
-        <div id="days" class="days"></div>
+        <div id="days" class="calendar-stream" tabindex="0" aria-label="Лента месяцев"></div>
         <div id="overview" class="overview" hidden></div>
       </section>
-      <footer class="actions" id="calendar-actions">
-        <button id="open-meeting-stats" class="secondary" aria-haspopup="dialog">Статистика встреч 2027</button>
-        <button id="open-review" class="secondary" aria-haspopup="dialog" hidden>Итоги года</button>
-      </footer>
-      <section id="upcoming" aria-labelledby="upcoming-heading">
-        <h2 id="upcoming-heading">Ближайшие 7 дней</h2>
-        <ul id="upcoming-list" class="items" tabindex="0" aria-labelledby="upcoming-heading"></ul>
-      </section>
+      <details id="calendar-extra">
+        <summary aria-label="Ближайшие события и статистика"><span aria-hidden="true"></span></summary>
+        <section id="upcoming" aria-labelledby="upcoming-heading">
+          <h2 id="upcoming-heading">Ближайшие 7 дней</h2>
+          <ul id="upcoming-list" class="items" tabindex="0" aria-labelledby="upcoming-heading"></ul>
+        </section>
+        <footer class="actions" id="calendar-actions">
+          <button id="open-meeting-stats" class="secondary" aria-haspopup="dialog">Статистика встреч 2027</button>
+          <button id="open-review" class="secondary" aria-haspopup="dialog" hidden>Итоги года</button>
+        </footer>
+      </details>
     </div>
   </main>
 
