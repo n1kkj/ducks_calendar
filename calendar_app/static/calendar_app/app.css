@@ -23,7 +23,7 @@ body {
 }
 .telegram-header { flex: none; height: var(--safe-top); background: #000; }
 main {
-  width: min(100%, 48rem);
+  width: 100%;
   min-height: 0;
   flex: 1;
   display: flex;
@@ -40,7 +40,6 @@ main {
   gap: .65rem;
 }
 #dashboard:not([data-level="days"]) { grid-template-rows: minmax(0, 1fr); }
-#dashboard[data-level="days"] { width: min(100%, 32rem); align-self: center; }
 #app {
   display: flex;
   flex-direction: column;
@@ -56,12 +55,6 @@ main {
 #upcoming { display: flex; flex-direction: column; min-height: 0; }
 #upcoming h2 { flex: none; margin: 0; }
 #upcoming-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.card {
-  border: 1px solid var(--line);
-  border-radius: 1.35rem;
-  background: var(--surface);
-  padding: .6rem;
-}
 h2, h3, p { margin: 0 0 .65rem; }
 h2 { font-size: 1.25rem; }
 h3 { font-size: 1rem; }
@@ -301,6 +294,8 @@ form > .done-option { display: flex; align-items: center; gap: .5rem; }
 .calendar-period {
   position: relative;
   padding: .6rem .1rem 1rem;
+}
+#overview .calendar-period {
   border-bottom: 1px solid var(--line);
 }
 .period-heading { margin: 0 0 .45rem; }
@@ -328,7 +323,11 @@ form > .done-option { display: flex; align-items: center; gap: .5rem; }
   height: 1.65rem;
   border-radius: 50%;
 }
-.day[aria-current="date"] .day-number { background: var(--raised); font-weight: 750; }
+.day[aria-current="date"] .day-number {
+  background: #522327;
+  box-shadow: inset 0 0 0 1px #ff8e93;
+  font-weight: 750;
+}
 .calendar-stream .marks { margin: .25rem auto 0; }
 .year-grid {
   display: grid;
