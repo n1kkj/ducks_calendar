@@ -24,12 +24,12 @@
           </div>
           <button id="next" class="arrow" aria-label="Следующий месяц">›</button>
         </div>
-        <button id="draw-toggle" class="secondary" type="button" aria-pressed="false">Рисовать</button>
+        <button id="draw-toggle" type="button" aria-label="Режим рисования" aria-expanded="false" aria-controls="drawing-tools"><span aria-hidden="true"></span></button>
         <div id="drawing-tools" hidden>
           <div class="drawing-brushes" role="group" aria-label="Инструменты рисования">
             <button type="button" class="drawing-brush" data-brush="marker" aria-label="Маркер" aria-pressed="false"></button>
-            <button type="button" class="drawing-brush" data-brush="eraser" aria-label="Ластик" aria-pressed="false"></button>
             <button type="button" class="drawing-brush" data-brush="pen" aria-label="Перо" aria-pressed="true"></button>
+            <button type="button" class="drawing-brush" data-brush="eraser" aria-label="Ластик" aria-pressed="false"></button>
           </div>
           <div class="drawing-settings">
             <label class="drawing-width">Толщина

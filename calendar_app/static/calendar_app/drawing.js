@@ -130,6 +130,7 @@ async function changeDrawing(period, action, stroke) {
 function mountDrawing(panel, period) {
   const canvas = document.createElement("canvas");
   canvas.className = "drawing-layer";
+  canvas.tabIndex = -1;
   canvas.setAttribute("aria-label", `Общий рисунок · ${period}`);
   panel.append(canvas);
   const layer = {canvas, period, revision: -1, strokes: []};
@@ -154,6 +155,7 @@ function mountDrawing(panel, period) {
   }
   canvas.addEventListener("pointerdown", event => {
     if (!drawingEnabled || drawingBusy || activeStroke || event.button !== 0 || layer.revision < 0) return;
+    canvas.focus({preventScroll: true});
     canvas.setPointerCapture(event.pointerId);
     setDrawingPeriod(period);
     activeStroke = {layer, pointer: event.pointerId, stroke: {
@@ -226,8 +228,7 @@ async function undoDrawing(redo) {
 drawingToggle.addEventListener("click", () => {
   drawingEnabled = !drawingEnabled;
   drawingTools.hidden = !drawingEnabled;
-  drawingToggle.setAttribute("aria-pressed", String(drawingEnabled));
-  drawingToggle.textContent = drawingEnabled ? "Готово" : "Рисовать";
+  drawingToggle.setAttribute("aria-expanded", String(drawingEnabled));
   document.getElementById("app").classList.toggle("drawing-enabled", drawingEnabled);
   drawingStatus.textContent = "";
   updateDrawingTools();
@@ -236,7 +237,7 @@ document.getElementById("drawing-undo").addEventListener("click", () => undoDraw
 document.getElementById("drawing-redo").addEventListener("click", () => undoDrawing(true));
 document.addEventListener("keydown", event => {
   if (!drawingEnabled || (!event.ctrlKey && !event.metaKey) || event.target.closest?.("input, textarea, select")) return;
-  const key = event.key.toLowerCase();
+  const key = {KeyZ: "z", KeyY: "y", KeyV: "v"}[event.code] ?? event.key.toLowerCase();
   if (!["z", "y", "v"].includes(key)) return;
   event.preventDefault();
   undoDrawing(key !== "z" || event.shiftKey);

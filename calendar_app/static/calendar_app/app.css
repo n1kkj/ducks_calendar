@@ -272,50 +272,82 @@ form > .done-option { display: flex; align-items: center; gap: .5rem; }
 #dashboard:not([data-level="days"]) {
   grid-template-rows: minmax(0, 1fr) auto;
 }
-#draw-toggle { align-self: flex-end; margin-top: .35rem; }
+#draw-toggle {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  min-height: 2rem;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: #000;
+}
+#draw-toggle span {
+  width: .65rem;
+  height: .65rem;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-.15rem) rotate(45deg);
+}
+#draw-toggle[aria-expanded="true"] span { transform: translateY(.15rem) rotate(225deg); }
 #drawing-tools {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: clamp(.3rem, 2vw, 1rem);
-  margin: .35rem 0;
-  background: #101013;
-  border: 1px solid var(--line);
-  border-radius: .85rem;
+  background: #000;
+  border-bottom: 1px solid var(--line);
   padding: 0 .4rem;
 }
 .drawing-brushes {
   display: flex;
-  gap: .12rem;
+  gap: .22rem;
   align-items: flex-start;
   align-self: stretch;
   min-height: 4.65rem;
+  overflow: hidden;
 }
 .drawing-brush {
   position: relative;
   width: clamp(1.05rem, 5.2vw, 1.65rem);
-  height: 3.75rem;
+  height: 4.4rem;
+  margin-top: -.65rem;
   border: 0;
-  border-radius: 0 0 .5rem .5rem;
+  border-radius: 0 0 .28rem .28rem;
   padding: 0;
-  background: #29292e;
-  color: #eee;
-  transition: transform .18s ease, background .18s ease;
+  background: linear-gradient(90deg, #34343b, #9999a4 28%, #63636f 58%, #222226);
+  transition: transform .18s ease;
 }
-.drawing-brush[aria-pressed="true"] { transform: translateY(.65rem); background: #46464e; }
+.drawing-brush[aria-pressed="true"] { transform: translateY(.65rem); }
+.drawing-brush:focus-visible { outline-offset: -2px; }
 .drawing-brush::after {
   content: "";
   position: absolute;
   left: 18%;
   right: 18%;
-  bottom: .28rem;
+  bottom: 0;
   height: 1rem;
-  background: currentColor;
-  border-radius: 0 0 .2rem .2rem;
 }
-.drawing-brush[data-brush="marker"] { color: #ffd060; }
-.drawing-brush[data-brush="marker"]::after { clip-path: polygon(0 0, 100% 0, 100% 60%, 0 100%); }
-.drawing-brush[data-brush="eraser"] { color: #ff8e93; }
-.drawing-brush[data-brush="pen"]::after { clip-path: polygon(0 0, 100% 0, 55% 100%, 45% 100%); }
+.drawing-brush[data-brush="marker"] {
+  background: linear-gradient(90deg, #48380f, #f8d26b 27%, #b88a27 60%, #382801);
+}
+.drawing-brush[data-brush="marker"]::after {
+  background: linear-gradient(90deg, #322100, #946617 42%, #5b3e00);
+  clip-path: polygon(0 0, 100% 0, 100% 65%, 0 100%);
+}
+.drawing-brush[data-brush="pen"]::after {
+  background: linear-gradient(90deg, #444, #e0dfe4 35%, #76767e 70%, #242429);
+  clip-path: polygon(0 0, 100% 0, 59% 75%, 53% 100%, 47% 100%, 41% 75%);
+}
+.drawing-brush[data-brush="eraser"] {
+  background:
+    linear-gradient(90deg, #6e2b37, #ed9ca7 30%, #c76575 70%, #73303c) bottom / 100% 1.1rem no-repeat,
+    linear-gradient(90deg, #514b55, #d6ccd9 31%, #a396aa 70%, #53495b);
+}
+.drawing-brush[data-brush="eraser"]::after {
+  inset: auto 0 1.1rem;
+  height: .22rem;
+  background: #35252c;
+}
 .drawing-settings { display: grid; align-content: center; gap: .25rem; min-width: 0; }
 .drawing-width {
   display: grid;
