@@ -295,7 +295,7 @@ form > .done-option { display: flex; align-items: center; gap: .5rem; }
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: clamp(.3rem, 2vw, 1rem);
   background: #000;
-  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--line);
   padding: 0 .4rem;
 }
 .drawing-brushes {
