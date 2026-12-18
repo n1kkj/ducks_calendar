@@ -1,6 +1,6 @@
 "use strict";
 
-const telegram = window.Telegram?.WebApp;
+let initData = launchData;
 const element = id => document.getElementById(id);
 const dayDialog = element("day-dialog");
 const planForm = element("plan-form");
@@ -36,7 +36,7 @@ async function request(url, options = {}) {
   try {
     response = await fetch(url, {
       ...options,
-      headers: { "X-Telegram-Init-Data": telegram.initData },
+      headers: { "X-Telegram-Init-Data": initData },
     });
     data = await response.json();
   } catch {
@@ -421,9 +421,10 @@ async function renderReview(year) {
 async function loadMonth(month = "") {
   loading = true;
   updateButtons();
-  calendarStatus.textContent = "";
+  calendarStatus.textContent = calendar ? "" : "Открываем календарь…";
   try {
     calendar = await request(month ? `/api/calendar/?month=${month}` : "/api/calendar/");
+    calendarStatus.textContent = "";
     browseYear = Number(calendar.month.slice(0, 4));
     renderCalendar();
     renderNavigation();
@@ -886,7 +887,7 @@ function handleDayForm(form, url, collection, message) {
 handleDayForm(planForm, "/api/plans/", "plans", "Задача сохранена.");
 handleDayForm(meetingForm, "/api/meetings/", "meetings", "Встреча сохранена.");
 
-function preferDesktopWindow() {
+function preferDesktopWindow(telegram) {
   if (!telegram?.initData || !telegram.isVersionAtLeast?.("8.0") || !telegram.exitFullscreen) return;
   const platform = telegram.platform;
   const desktopApp = ["tdesktop", "macos", "unigram"].includes(platform);
@@ -909,11 +910,36 @@ function preferDesktopWindow() {
   setTimeout(() => telegram.offEvent("fullscreenChanged", exitOnLaunch), 2000);
 }
 
-preferDesktopWindow();
-if (telegram?.isVersionAtLeast?.("7.7")) telegram.disableVerticalSwipes?.();
-telegram?.ready();
-if (telegram?.initData) {
-  loadMonth();
+function startCalendar() {
+  const telegram = window.Telegram?.WebApp;
+  initData = initData || telegram?.initData;
+  if (!initData) {
+    clearTimeout(launchTimer);
+    calendarStatus.textContent = "Откройте календарь через кнопку меню бота в Telegram.";
+    return;
+  }
+  loadMonth().finally(() => clearTimeout(launchTimer));
+}
+
+function configureTelegram() {
+  const telegram = window.Telegram?.WebApp;
+  if (!telegram) return;
+  try {
+    preferDesktopWindow(telegram);
+    if (telegram.isVersionAtLeast?.("7.7")) telegram.disableVerticalSwipes?.();
+  } catch {
+    console.warn("Не удалось настроить окно Telegram.");
+  }
+}
+
+if (window.Telegram?.WebApp) {
+  configureTelegram();
 } else {
-  calendarStatus.textContent = "Откройте календарь через кнопку меню бота в Telegram.";
+  telegramSdk.addEventListener("load", configureTelegram, {once: true});
+}
+if (launchData || window.Telegram?.WebApp) {
+  startCalendar();
+} else {
+  telegramSdk.addEventListener("load", startCalendar, {once: true});
+  telegramSdk.addEventListener("error", startCalendar, {once: true});
 }
