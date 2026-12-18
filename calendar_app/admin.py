@@ -27,7 +27,7 @@ class VacationAdmin(admin.ModelAdmin):
 
 @admin.register(DayPlan)
 class DayPlanAdmin(admin.ModelAdmin):
-    list_display = ("title", "date", "done")
+    list_display = ("title", "date", "time", "place", "done")
     list_filter = ("done",)
     date_hierarchy = "date"
     search_fields = ("title",)

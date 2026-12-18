@@ -76,7 +76,7 @@ class CalendarTests(TestCase):
         self.assertEqual(data["days"][8]["production"]["kind"], "transfer")
         self.assertEqual(data["days"][9]["production"]["kind"], "weekend")
         self.assertEqual([plan["edit"]["fields"] for plan in data["plans"]],
-                         [{"date": "2026-01-09", "title": "Кино", "details": ""}])
+                         [{"date": "2026-01-09", "title": "Кино", "details": "", "time": "", "place": ""}])
         self.assertEqual(data["tasks"][0]["title"], "Список подарков")
         self.assertIn(("Борис", "2026-01-09"),
                       [(item["name"], item["date"]) for item in data["birthdays"]])
@@ -139,7 +139,7 @@ class CalendarTests(TestCase):
     def test_member_can_add_task_for_selected_day(self) -> None:
         client = Client(enforce_csrf_checks=True)
         url = "/api/plans/"
-        payload = {"date": "2026-12-14", "title": "Заказать подарки", "details": "До вечера"}
+        payload = {"date": "2026-12-14", "title": "Заказать подарки", "details": "До вечера", "time": "11:30", "place": "ТЦ"}
         self.assertEqual(client.post(url, payload).status_code, 401)
         self.assertEqual(client.post(
             url, payload, headers={"X-Telegram-Init-Data": signed_data(103)},
@@ -151,7 +151,7 @@ class CalendarTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["edit"]["fields"], payload)
         month = client.get("/api/calendar/?month=2026-12", headers=self.headers).json()
-        self.assertEqual([plan["edit"]["fields"] for plan in month["plans"]], [payload])
+        self.assertIn(payload, [plan["edit"]["fields"] for plan in month["plans"]])
         self.assertFalse(month["tasks"])
 
     def test_superuser_admin_and_app_shell(self) -> None:
@@ -195,7 +195,7 @@ class CalendarTests(TestCase):
     def test_edit_shared_event_and_validate_access(self) -> None:
         plan = DayPlan.objects.create(date="2026-04-12", title="Кино")
         url = f"/api/events/plan/{plan.pk}/"
-        payload = {"date": "2026-04-15", "title": "Театр", "details": ""}
+        payload = {"date": "2026-04-15", "title": "Театр", "details": "", "time": "18:15", "place": "Зал"}
         self.assertEqual(self.client.post(url, payload).status_code, 401)
         self.assertEqual(self.client.post(
             url, payload, HTTP_X_TELEGRAM_INIT_DATA=signed_data(103),
@@ -204,6 +204,7 @@ class CalendarTests(TestCase):
         plan.refresh_from_db()
         self.assertEqual(plan.date, date(2026, 4, 15))
         self.assertEqual(plan.title, "Театр")
+        self.assertEqual((plan.time.strftime("%H:%M"), plan.place), ("18:15", "Зал"))
         annual = AnnualEvent.objects.get(kind=AnnualEvent.Kind.ANNIVERSARY)
         response = self.client.post(
             f"/api/events/annual/{annual.pk}/",
@@ -223,18 +224,32 @@ class CalendarTests(TestCase):
         self.assertEqual(meeting.author, self.alice)
         self.assertEqual(meeting.place, "Музей")
 
+    def test_exam_schedule(self) -> None:
+        december = self.client.get("/api/calendar/?month=2026-12", headers=self.headers).json()
+        january = self.client.get("/api/calendar/?month=2027-01", headers=self.headers).json()
+        self.assertEqual(len(december["plans"]), 4)
+        self.assertEqual(len(january["plans"]), 5)
+        self.assertEqual(
+            [(p["time"], p["place"], p["title"]) for p in december["plans"] if p["date"] == "2026-12-23"],
+            [("10:40", "г-307", "РАСРВ - Курсовая работа"), ("14:20", "Г-201-2", "САИАСРВ - Зачёт")],
+        )
+        first = january["plans"][0]
+        self.assertEqual((first["date"], first["time"], first["place"]), ("2027-01-12", "10:40", "г-307"))
+        self.assertFalse(any(p["done"] for p in december["plans"] + january["plans"]))
+
     def test_bot_confirmation_and_correction(self) -> None:
+        new_plans = DayPlan.objects.exclude(pk__in=list(DayPlan.objects.values_list("pk", flat=True)))
         telegram = Mock()
         chat = {"id": 101, "type": "private"}
         message = {"chat": chat, "from": {"id": 101}, "text": "15.12.2026 - В театр"}
         handle_update(telegram, {"update_id": 1, "message": message})
         draft = BotDraft.objects.get()
         self.assertIn("В театр", telegram.send.call_args.args[1])
-        self.assertFalse(DayPlan.objects.exists())
+        self.assertFalse(new_plans.exists())
         callback = {"id": "one", "message": {"chat": chat}, "from": {"id": 101}}
         handle_update(telegram, {"callback_query": {**callback, "data": f"edit:{draft.pk}"}})
         handle_update(telegram, {"callback_query": {**callback, "data": f"save:{draft.pk}"}})
-        self.assertFalse(DayPlan.objects.exists())
+        self.assertFalse(new_plans.exists())
         handle_update(telegram, {"update_id": 2, "message": {**message, "text": "2026-12-16 — Кино"}})
         draft = BotDraft.objects.get(update_id=2)
         confirmation = {"callback_query": {**callback, "data": f"save:{draft.pk}"}}
@@ -242,10 +257,10 @@ class CalendarTests(TestCase):
         handle_update(telegram, {"callback_query": {
             **confirmation["callback_query"], "from": {"id": 102}, "message": {"chat": other_chat},
         }})
-        self.assertFalse(DayPlan.objects.exists())
+        self.assertFalse(new_plans.exists())
         handle_update(telegram, confirmation)
         handle_update(telegram, confirmation)
-        self.assertEqual(list(DayPlan.objects.values_list("date", "title")), [(date(2026, 12, 16), "Кино")])
+        self.assertEqual(list(new_plans.values_list("date", "title")), [(date(2026, 12, 16), "Кино")])
         self.assertIsNone(parse_event("30.02.2026 - Ошибка"))
         self.assertIsNone(parse_event("01.03.2026 -   "))
 

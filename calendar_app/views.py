@@ -180,7 +180,7 @@ class MeetingForm(forms.ModelForm):
 class DayPlanForm(forms.ModelForm):
     class Meta:
         model = DayPlan
-        fields = ("date", "title", "details")
+        fields = ("date", "title", "time", "place", "details")
 
 
 @csrf_exempt
@@ -229,14 +229,17 @@ def set_plan_completion(request: HttpRequest, member: Member, pk: int) -> JsonRe
 
 
 def plan_item(plan: DayPlan) -> dict:
-    fields = {"date": plan.date, "title": plan.title, "details": plan.details}
+    fields = {
+        "date": plan.date, "title": plan.title, "time": plan.time.strftime("%H:%M") if plan.time else "",
+        "place": plan.place, "details": plan.details,
+    }
     return {**fields, "done": plan.done, "edit": {
         "kind": "plan", "id": plan.pk, "done": plan.done, "fields": fields,
     }}
 
 
 EDIT_FIELDS = {
-    "plan": (DayPlan, ("date", "title", "details")),
+    "plan": (DayPlan, DayPlanForm.Meta.fields),
     "annual": (AnnualEvent, ("name", "month", "day")),
     "vacation": (Vacation, ("start", "end", "note")),
     "member-birthday": (Member, ("birthday",)),

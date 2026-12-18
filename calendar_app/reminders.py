@@ -29,7 +29,10 @@ def send_once(client: TelegramClient, telegram_id: int, day: date, key: str, off
 
 def scheduled_events(day: date) -> list:
     events = [
-        (f"plan:{item.pk}", item.title) for item in DayPlan.objects.filter(date=day, done=False)
+        (f"plan:{item.pk}", " · ".join(filter(None, (
+            item.title, item.time.strftime("%H:%M") if item.time else "", item.place,
+        ))))
+        for item in DayPlan.objects.filter(date=day, done=False).order_by("time", "id")
     ]
     events.extend(
         (f"vacation:{item.pk}", f"Начало отпуска · {item.member.name}")

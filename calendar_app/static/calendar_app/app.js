@@ -92,7 +92,7 @@ function dayEvents(day, data = calendar) {
     }
   }
   for (const plan of data.plans.filter(plan => plan.date === day.date)) {
-    const detail = [plan.done ? "Выполнено" : "", plan.details].filter(Boolean).join("\n");
+    const detail = [plan.done ? "Выполнено" : "", plan.time, plan.place, plan.details].filter(Boolean).join("\n");
     events.push(["plan", plan.title, detail, plan.edit]);
   }
   for (const birthday of data.birthdays.filter(person => person.date === day.date)) {
@@ -772,6 +772,7 @@ function openEditor(item) {
       continue;
     }
     const [caption, type, limit] = EDIT_LABELS[key];
+    const fieldLabel = item.kind === "plan" && key === "place" ? "Адрес" : caption;
     const label = document.createElement("label");
     const input = document.createElement(type === "textarea" ? "textarea" : "input");
     if (type !== "textarea") input.type = type;
@@ -783,7 +784,7 @@ function openEditor(item) {
       input.max = limit;
     }
     if (type === "text") input.maxLength = limit;
-    label.append(item.kind === "meeting" && key === "title" ? "Название встречи" : caption, input);
+    label.append(item.kind === "meeting" && key === "title" ? "Название встречи" : fieldLabel, input);
     fields.append(label);
   }
   showDayForm(editForm);

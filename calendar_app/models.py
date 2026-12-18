@@ -72,6 +72,8 @@ class Vacation(models.Model):
 
 
 class DayPlan(models.Model):
+    time = models.TimeField("время", null=True, blank=True)
+    place = models.CharField("адрес", max_length=160, blank=True)
     date = models.DateField("дата", db_index=True)
     title = models.CharField("название", max_length=200)
     details = models.TextField("подробности", blank=True)
