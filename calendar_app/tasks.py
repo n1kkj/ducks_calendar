@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from ducks.telegram_api import TelegramClient, TelegramError
 
+from .avatar import calendar_avatar
 from .reminders import send_reminders
 from .weekly import send_weekly_digest
 
@@ -36,3 +37,8 @@ def deliver_weekly_digest(self, scheduled_day: str | None = None) -> None:
         raise self.retry(
             exc=error, kwargs={"scheduled_day": day.isoformat()}, countdown=120,
         ) from None
+
+
+@shared_task(autoretry_for=(TelegramError,), retry_backoff=120, max_retries=5, ignore_result=True)
+def update_avatar() -> None:
+    TelegramClient.from_environment().set_avatar(calendar_avatar(timezone.localdate()))

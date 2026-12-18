@@ -7,6 +7,7 @@ from django.db.models import F, Q
 
 
 class Member(models.Model):
+    widget_key_hash = models.CharField(max_length=64, blank=True, editable=False)
     name = models.CharField("имя", max_length=120)
     telegram_id = models.PositiveBigIntegerField("Telegram ID", unique=True)
     active = models.BooleanField("доступ разрешён", default=True)

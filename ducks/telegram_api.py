@@ -2,6 +2,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import sys
 from urllib.parse import urlsplit
 
@@ -37,12 +38,26 @@ class TelegramClient:
         return cls(os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_PROXY_URL", ""))
 
     def call(self, method: str, payload: dict, timeout: int = 15) -> object:
+        return self._post(method, json.dumps(payload).encode(), "application/json", timeout)
+
+    def set_avatar(self, jpeg: bytes) -> None:
+        boundary = secrets.token_hex(24)
+        photo = json.dumps({"type": "static", "photo": "attach://avatar"})
+        body = (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="photo"\r\n\r\n{photo}\r\n'
+            f'--{boundary}\r\nContent-Disposition: form-data; name="avatar"; filename="date.jpg"\r\n'
+            'Content-Type: image/jpeg\r\n\r\n'
+        ).encode() + jpeg + f"\r\n--{boundary}--\r\n".encode()
+        if self._post("setMyProfilePhoto", body, f"multipart/form-data; boundary={boundary}", 30) is not True:
+            raise TelegramError("Telegram не подтвердил смену аватарки.")
+
+    def _post(self, method: str, body: bytes, content_type: str, timeout: int) -> object:
         connection = http.client.HTTPSConnection(self.proxy_host, self.proxy_port, timeout=timeout)
         try:
             connection.set_tunnel(TELEGRAM_HOST, 443)
             connection.request(
-                "POST", f"/bot{self.token}/{method}", body=json.dumps(payload).encode(),
-                headers={"Host": TELEGRAM_HOST, "Content-Type": "application/json"},
+                "POST", f"/bot{self.token}/{method}", body=body,
+                headers={"Host": TELEGRAM_HOST, "Content-Type": content_type},
             )
             response = connection.getresponse()
             if response.status != 200:

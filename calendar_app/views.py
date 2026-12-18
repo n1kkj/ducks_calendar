@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 
@@ -482,3 +483,22 @@ def calendar_drawing(request: HttpRequest, member: Member, period: str) -> JsonR
         ):
             return JsonResponse({"strokes": strokes, "revision": revision})
     return JsonResponse({"error": "Холст обновился. Попробуйте ещё раз."}, status=409)
+
+
+@never_cache
+@require_GET
+def widget(request: HttpRequest) -> JsonResponse:
+    match = re.fullmatch(r"Bearer ([A-Za-z0-9_-]{43})", request.headers.get("Authorization", ""))
+    if not match or not Member.objects.filter(
+        active=True, widget_key_hash=hashlib.sha256(match[1].encode()).hexdigest(),
+    ).exists():
+        return JsonResponse({"error": "Проверьте ключ виджета."}, status=401)
+    now = timezone.localtime()
+    today = now.date()
+    meetings = Meeting.objects.filter(
+        date__range=(today, today + timedelta(days=6)),
+    ).exclude(date=today, time__lt=now.time().replace(second=0, microsecond=0)).order_by("date", "time", "id")
+    return JsonResponse({"meetings": [
+        {"title": item.label, "date": item.date, "time": item.time.strftime("%H:%M") if item.time else ""}
+        for item in meetings[:3]
+    ]})

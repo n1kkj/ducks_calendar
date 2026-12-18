@@ -6,6 +6,7 @@ from calendar_app import views
 urlpatterns = [
     path("", views.app, name="mini-app"),
     path("admin/", admin.site.urls),
+    path("api/widget/", views.widget, name="widget"),
     path("api/calendar/", views.calendar_month, name="calendar-month"),
     path("api/plans/", views.create_plan, name="create-plan"),
     path("api/plans/<int:pk>/completion/", views.set_plan_completion, name="plan-completion"),
