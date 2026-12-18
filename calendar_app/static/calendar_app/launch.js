@@ -2,7 +2,9 @@
 
 // Telegram передаёт подписанную строку в URL запуска. Проверяет её только сервер.
 const launchData = new URLSearchParams(location.hash.slice(1)).get("tgWebAppData");
-const telegramSdk = document.getElementById("telegram-sdk");
+const inTelegram = Boolean(launchData || window.Telegram?.WebApp || window.TelegramWebviewProxy
+  || window.external?.notify || window.parent !== window
+  || new URLSearchParams(location.hash.slice(1)).has("tgWebAppVersion"));
 const launchStatus = document.getElementById("status");
 
 function signalReady() {
@@ -19,11 +21,11 @@ function signalReady() {
   }
 }
 
-signalReady();
-if (!window.Telegram?.WebApp) telegramSdk.addEventListener("load", signalReady, {once: true});
+if (inTelegram) signalReady();
+else launchStatus.textContent = "Откройте календарь через кнопку меню бота в Telegram.";
 
 const launchTimer = setTimeout(() => {
-  if (document.getElementById("dashboard").hidden) {
+  if (inTelegram && document.getElementById("dashboard").hidden) {
     launchStatus.textContent = "Календарь не загрузился. Проверьте подключение и откройте приложение заново.";
   }
 }, 15000);

@@ -932,14 +932,30 @@ function configureTelegram() {
   }
 }
 
+// Даже async-скрипт задерживает событие load, которого может ждать WebView.
+function loadTelegramSdk() {
+  const script = document.createElement("script");
+  script.src = "https://telegram.org/js/telegram-web-app.js";
+  script.onload = () => {
+    signalReady();
+    configureTelegram();
+    if (!initData) startCalendar();
+  };
+  script.onerror = () => {
+    if (!initData) {
+      clearTimeout(launchTimer);
+      calendarStatus.textContent = "Не удалось подключиться к Telegram. Откройте календарь заново через бота.";
+    }
+  };
+  document.head.append(script);
+}
+
 if (window.Telegram?.WebApp) {
   configureTelegram();
-} else {
-  telegramSdk.addEventListener("load", configureTelegram, {once: true});
-}
-if (launchData || window.Telegram?.WebApp) {
   startCalendar();
+} else if (inTelegram) {
+  if (launchData) startCalendar();
+  window.addEventListener("load", loadTelegramSdk, {once: true});
 } else {
-  telegramSdk.addEventListener("load", startCalendar, {once: true});
-  telegramSdk.addEventListener("error", startCalendar, {once: true});
+  clearTimeout(launchTimer);
 }

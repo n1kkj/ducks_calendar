@@ -43,6 +43,7 @@ def member_required(view: Callable) -> Callable:
     return protected
 
 
+@never_cache
 @require_GET
 @xframe_options_exempt
 def app(request: HttpRequest) -> HttpResponse:

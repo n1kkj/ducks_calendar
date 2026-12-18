@@ -160,6 +160,9 @@ class CalendarTests(TestCase):
         self.assertContains(shell, 'id="day-dialog"')
         self.assertNotContains(shell, "Календарь друзей")
         self.assertContains(shell, "calendar_app/app.js")
+        self.assertIn("no-store", shell.headers["Cache-Control"])
+        self.assertContains(shell, "calendar_app/launch.js")
+        self.assertNotContains(shell, "https://telegram.org/js/")
         url = "/admin/calendar_app/member/"
         self.assertEqual(client.get(url).status_code, 302)
         get_user_model().objects.create_superuser("admin", password="local-test-password")
